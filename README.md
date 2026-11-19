@@ -15,3 +15,7 @@ homeworks
 - [Lab 5 — PWM and Logic Analyzer](lab5/README.md)：目前為基本題；LED PWM 調光 10/45/95%，已保存舊版 75% LA 量測，最新版三組波形待補；Input Capture 尚未實作。
 
 - [Lab 6 — Timer 觸發 ADC 讀取內部溫度感測器](lab6/README.md)：TIM1 TRGO 觸發 ADC1 取樣溫度感測器；第 1 題每筆中斷通知 RTOS task，第 2 題 DMA circular 雙緩衝（助教框架）。
+
+## Final Project
+
+- [SwingDetection — 揮動偵測](final_project/SwingDetection/README.md)：52 Hz FIFO、板端 SWING 偵測、Wi-Fi/TCP 傳輸與 GUI 揮動計數；已成功燒錄並完成基本實機驗證。
