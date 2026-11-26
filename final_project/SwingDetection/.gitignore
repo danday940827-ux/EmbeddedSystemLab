@@ -17,3 +17,6 @@ host/gui-plot-check.png
 **/*.d
 
 **/*.exe
+
+# Local labelled motion datasets (share explicitly when ready)
+host/recordings/

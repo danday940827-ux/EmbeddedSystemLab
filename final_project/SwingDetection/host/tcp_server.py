@@ -15,15 +15,56 @@ def parse_sample(line):
     return seq, ms, x, y, z
 
 
+MODES = ('DEBUG', 'EVENT_ONLY')
+
+
+def uint32(text):
+    if not text.isascii() or not text.isdecimal() or not 0 <= int(text) <= 0xFFFFFFFF:
+        raise ValueError('Expected uint32')
+    return int(text)
+
+
 def parse_message(line):
+    if line.startswith(b'CLASSIFIER,'):
+        if line.strip() != b'CLASSIFIER,TAIKO_GYRO_V1':
+            raise ValueError('Unknown gesture classifier')
+        return 'classifier_info', 'TAIKO_GYRO_V1'
+    if line.startswith(b'COUNTS,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) != 5:
+            raise ValueError('Expected COUNTS,ms,don,ka,unknown')
+        return 'gesture_counts', tuple(uint32(v) for v in fields[1:])
+    if line.startswith(b'INFO,'):
+        fields = line.decode('ascii').strip().split(',')
+        if fields != ['INFO', 'IMU6_V1', '52', '4', '1000']:
+            raise ValueError('Unsupported IMU configuration')
+        return 'sensor_info', ('IMU6_V1', 52, 4, 1000)
+    if line.startswith(b'IMU,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) != 9:
+            raise ValueError('Expected IMU,seq,ms,ax,ay,az,gx,gy,gz')
+        row = (uint32(fields[1]), uint32(fields[2]), *map(int, fields[3:]))
+        if not all(-32768 <= v <= 32767 for v in row[2:5]) or not all(-1146880 <= v <= 1146880 for v in row[5:]):
+            raise ValueError('IMU value out of range')
+        return 'imu', row
+    if line.startswith((b'ACK,', b'ERR,', b'STATUS,')):
+        fields = line.decode('ascii').strip().split(',')
+        if fields[0] == 'ACK' and len(fields) == 4 and fields[2] == 'MODE' and fields[3] in MODES:
+            return 'mode_ack', (uint32(fields[1]), fields[3])
+        if fields[0] == 'ERR' and len(fields) == 3 and fields[2] == 'BAD_COMMAND':
+            return 'command_error', (uint32(fields[1]), fields[2])
+        if fields[0] == 'STATUS' and len(fields) == 7 and fields[2] in MODES:
+            return 'board_status', (uint32(fields[1]), fields[2], *(uint32(v) for v in fields[3:]))
+        raise ValueError('Invalid control/status message')
     if line.startswith(b'EVENT,'):
         fields = line.decode('ascii').strip().split(',')
-        if len(fields) != 4 or fields[3] not in ('SIGNIFICANT_MOTION', 'SWING'):
+        if len(fields) != 4 or fields[3] not in ('SIGNIFICANT_MOTION', 'SWING', 'DON', 'KA'):
             raise ValueError('Invalid motion event')
         event_id, ms = map(int, fields[1:3])
         if not all(0 <= v <= 0xFFFFFFFF for v in (event_id, ms)):
             raise ValueError('Invalid event ID or time')
-        return ('swing' if fields[3] == 'SWING' else 'motion'), (event_id, ms)
+        kinds = {'SWING': 'swing', 'SIGNIFICANT_MOTION': 'motion', 'DON': 'don', 'KA': 'ka'}
+        return kinds[fields[3]], (event_id, ms)
     return 'sample', parse_sample(line)
 
 
@@ -47,8 +88,11 @@ def receive(conn):
             except (ValueError, UnicodeError) as exc:
                 print(f'Invalid sample: {exc}', flush=True)
                 continue
-            if kind in ('motion', 'swing'):
+            if kind in ('motion', 'swing', 'don', 'ka'):
                 print(f'{kind.upper()}: event={value[0]} board_time={value[1]} ms', flush=True)
+                continue
+            if kind in ('mode_ack', 'command_error', 'board_status', 'sensor_info', 'imu', 'classifier_info', 'gesture_counts'):
+                print(f'{kind.upper()}: {value}', flush=True)
                 continue
             seq, ms, x, y, z = value
             if previous is not None and seq != ((previous + 1) & 0xFFFFFFFF):

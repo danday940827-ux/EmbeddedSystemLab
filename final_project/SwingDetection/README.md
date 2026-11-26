@@ -1,101 +1,139 @@
-# SwingDetection — 嵌入式期末專題第一版
+# SwingDetection — 空中 DON／KA 手勢辨識期末專題
 
-本專案由 Lab2 複製並獨立修改，位於 repo 的 `final_project/SwingDetection`，原 `lab2` 保留。硬體 B-L475E-IOT01A1、STM32CubeIDE 2.2.0，沿用原 Wi-Fi/TCP 與 Python/Tkinter/Matplotlib GUI，port 8002。
+使用 B-L475E-IOT01A1 的 LSM6DSL 收集六軸慣性資料，在板端辨識右手空中揮擊的 DON／KA，再透過 Wi-Fi/TCP 傳給電腦 GUI。專案位於 `final_project/SwingDetection`，由 Lab2 獨立延伸，原始 `lab2` 保留。
 
-## 已實作
+硬體：STM32L475VGT6／B-L475E-IOT01A1。開發環境：Windows、STM32CubeIDE 2.2.0、Python＋Tkinter＋Matplotlib。
 
-- LSM6DSL：52 Hz、±2 g；加速度維持 mg，啟用 accel-only、無降採樣的 continuous FIFO。
-- 主迴圈讀 FIFO 的每組 XYZ，而非每 100 ms 讀一次最新值；每次最多批次傳 16 筆 DATA。網路阻塞時由晶片繼續採樣，恢復後依樣本順序執行板端偵測。
-- 以低通估計重力（alpha=1/16），三軸減去重力後取平方和，與門檻平方比較；不辨識方向、姿勢，也不使用 significant motion 觸發 SWING。
-- 開機／資料中斷後，至少暖機 500 ms，且需低於恢復門檻連續 250 ms 才能待命。觸發一次後，必須同時滿足冷卻與安靜恢復才能再次觸發。
-- GUI 顯示 SWING 次數、事件時間與三軸曲線；相同事件 ID／時間的重送去重。SIGNIFICANT_MOTION 仍可被解析，但不增加揮動計數。
+## 2026-11-26 更新
 
-## 門檻調整
+本次從「判斷有沒有揮動」進一步加入：
 
-檔案位於 `firmware/Projects/B-L475E-IOT01A/Applications/WiFi/WiFi_Client_Server/Inc/swing_detector.h`：
+- **板端 DON／KA 辨識**：陀螺儀方向能量、短動作視窗及冷卻／安靜恢復狀態機；不再依賴舊 SWING 的 800 mg 門檻與 700 ms 冷卻。
+- **分類事件傳輸**：傳送 DON／KA；不確定的候選只增加診斷次數，不強制分成其中一類。
+- **GUI 分類顯示**：DON／KA 分開計數、紅／藍事件標記，另顯示板端累計與不確定候選；重送事件去重。
+- **電腦端切換模式**：調校模式傳六軸 IMU＋事件＋狀態；事件模式只傳事件與低頻狀態。GUI 等板端 ACK 後才確認切換，重連重新查詢。
+- **同步六軸收集**：52 Hz、加速度 ±4 g、陀螺儀 ±1000 dps；FIFO 依 gyro XYZ → accel XYZ 讀取，維持 mg／mdps 單位。
+- **標記錄製與分析**：DON／KA／OTHER／IDLE、train／test、倒數錄一筆、自動 CSV＋JSON、品質檢查、排除試次及分析圖。修正下一筆錄製失敗提示被舊成功訊息覆蓋的問題。
 
-| 參數 | 預設 | 用途 |
-| --- | --- | --- |
-| SWING_HIGH_MG | 800 mg | 動態加速度向量超過此值觸發 |
-| SWING_LOW_MG | 250 mg | 安靜恢復門檻 |
-| SWING_COOLDOWN_MS | 700 ms | 兩事件最短間隔 |
-| SWING_QUIET_MS | 250 ms | 必須連續安靜的時間 |
-| SWING_WARMUP_MS | 500 ms | 初始重力估計暖機 |
+**此更新需要重新燒錄並重新啟動 GUI。** 最新操作與協定請見 [DON／KA 指南](DON_KA_GUIDE.md)；收集資料請見 [收集指南](COLLECTION_GUIDE.md)。
 
-修改後重新 Build／燒錄。HIGH 必須大於 LOW。太敏感先提高 HIGH；漏掉明顯揮動先降低 HIGH；一次動作重複計數可加長 QUIET／COOLDOWN。三軸原始曲線包含重力，不能直接把單軸讀值當成動態向量門檻。±2 g 可能在強烈揮動時飽和。
+## 架構與目前參數
 
-## 啟動
+```text
+LSM6DSL 六軸 FIFO（52 Hz）
+    → STM32 讀取樣本 → 陀螺儀偏移補償 → 手勢狀態機
+    → DON／KA → Wi-Fi／TCP（port 8002）→ Python GUI
+                   ↑                       ↓
+                   └──── 模式指令與 ACK ────┘
+```
 
-1. CubeIDE → File → Import → General → Existing Projects into Workspace，選取：
+本版針對 **右手、板面朝上、USB 向左** 的固定握法：DON 是直下空揮，KA 是向右外側斜下空揮；不需要敲擊實體鼓。
+
+| 判定項目 | 本版設定 |
+| --- | --- |
+| 動作開始 | 合成角速度至少 90°/s，連續 2 筆 |
+| 分析視窗 | 觸發前 3 筆＋觸發後至少 200 ms |
+| DON | Y 軸能量占比至少 55%，正向 GY 峰值至少 80°/s |
+| KA | Z 軸能量占比至少 55%，正向 GZ 峰值至少 80°/s |
+| 再次待命 | 距觸發起點至少 350 ms，且低於 25°/s 連續 8 筆 |
+
+參數位於 `Inc/gesture_detector.h`。使用 train IDLE 估計的固定陀螺儀偏移，沒有自動校正；詳細單位與條件見指南。
+
+## 匯入、燒錄與啟動
+
+1. 保留本資料夾完整目錄結構。CubeIDE → File → Import → General → Existing Projects into Workspace，選取：
    `firmware/Projects/B-L475E-IOT01A/Applications/WiFi/WiFi_Client_Server/STM32CubeIDE`。
-   匯入名稱 **SwingDetection**，不要勾 Copy projects into workspace；可與 Lab2_WiFi 共存。
-2. 從 `Inc/wifi_config.example.h` 複製建立 `wifi_config_local.h`，自行填入 2.4 GHz WPA2 資料。此本機設定檔由 `.gitignore` 忽略，不隨 repo 上傳；勿提交憑證。
-3. 修改 `Src/main.c` 的 `RemoteIP` 為電腦 Wi-Fi IPv4（沿用原值，換網路必須更新），port 8002。`0.0.0.0` 只供電腦監聽。
-4. 在本專案 host 目錄建立 Python 環境（不複製 Lab2 的 .venv）：
+   匯入 **SwingDetection**，不要勾 Copy projects into workspace。
+2. 在應用程式的 `Inc` 目錄，從 `wifi_config.example.h` 建立 `wifi_config_local.h`，填入自己的 2.4 GHz WPA2 設定。真實憑證不在 repo 中，該本機檔案由 Git 忽略。
+3. 修改 `Src/main.c` 的 RemoteIP，指向電腦目前 Wi-Fi IPv4，port 維持 8002。程式內的預設值只是開發時的本機位址，換網路必須更新；`0.0.0.0` 只供電腦監聽。
+4. CubeIDE Refresh（F5）→ Build → Debug 燒錄 `Debug/SwingDetection.elf` → Resume（F8）。不要沿用指向 Lab2_WiFi.elf 的設定。
+5. 在 host 目錄建立 Python 環境：
 
 ```powershell
 python -m venv .venv
-.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
 .\start_gui.cmd
 ```
 
-5. GUI 按「開始接收」，必要時允許 Windows 防火牆；不要同時執行另一個 8002 接收器。
-6. CubeIDE Build，選取 SwingDetection 建立新的 STM32 C/C++ Application Debug 設定，目標使用 `Debug/SwingDetection.elf`，再燒錄／Resume。
-7. ST-LINK 序列埠為 115200、8N1、無流量控制；應看到 `SWING READY`、TCP connected 與每 5 秒的 QUEUES 診斷。
+6. GUI 按「開始接收」，監聽 `0.0.0.0:8002`。關閉其他占用 8002 的接收器，必要時允許 Windows 防火牆。
+7. 確認顯示「板端咚／咖辨識已啟用」。開機先靜止約 1 秒，再以固定握法測試。
 
-文字接收可用 `.venv\Scripts\python.exe tcp_server.py --host 0.0.0.0 --port 8002`。
+ST-LINK 序列埠為 115200／8N1／無流量控制，應看到 `GESTURE READY: DON/KA`。文字接收可在 host 執行 `.venv\Scripts\python.exe tcp_server.py --host 0.0.0.0 --port 8002`。
 
-協定：
+## 協定概要
+
+每行以 LF 結束。IMU 加速度為 mg、角速度為 mdps（除以 1000 得 °/s）。
 
 ```text
-DATA,seq,time_ms,X_mg,Y_mg,Z_mg
-EVENT,event_id,time_ms,SWING
+INFO,IMU6_V1,52,4,1000
+CLASSIFIER,TAIKO_GYRO_V1
+IMU,seq,time_ms,ax_mg,ay_mg,az_mg,gx_mdps,gy_mdps,gz_mdps
+EVENT,event_id,peak_time_ms,DON
+EVENT,event_id,peak_time_ms,KA
+STATUS,time_ms,DEBUG|EVENT_ONLY,gesture_total,data_drop,event_drop,sample_gaps
+COUNTS,time_ms,don_total,ka_total,unknown_total
+CMD,1,GET_MODE
+ACK,1,MODE,DEBUG
+CMD,2,SET_MODE,EVENT_ONLY
+ACK,2,MODE,EVENT_ONLY
 ```
 
-## 取樣、緩衝與限制
-
-FIFO 設定依 [ST LSM6DSL datasheet](https://www.st.com/resource/en/datasheet/lsm6dsl.pdf) §5.5 與 FIFO 暫存器說明。4 KB FIFO 約容納 13 秒的 52 Hz 三軸資料。FIFO 初始化後丟棄第一組；單字以 0x3E/0x3F 讀取，三軸完整後才處理。時間戳以啟用 FIFO 時的 HAL tick 加上樣本序號／52 Hz 推估，不是網路抵達時間，也不是精準硬體時間戳；包含啟動相位誤差與 ODR 時鐘漂移。
-
-所有 I²C、偵測、格式化與網路操作都在主迴圈，ISR 保留 Wi-Fi SPI／EXTI 功能。網路呼叫仍為同步：200 ms send timeout 不能保證整個 Wi-Fi 驅動呼叫只阻塞 200 ms。連線、模組初始化、離線重試間會服務 FIFO；單次驅動阻塞若太久仍可能溢位。
-
-- FIFO overrun／讀取錯誤會列印 SAMPLE GAP、重設 FIFO 與偵測器，跳過至少一個 DATA 序號，避免跨缺口判定；缺失樣本不可復原。初始化失敗須重置板子排查。
-- RAM 保留 256 筆 DATA（約 4.9 秒）、64 筆 EVENT。DATA 滿時丟最舊資料，事件滿時丟新事件；每 5 秒序列輸出累計 data_drop／event_drop。此數字不含 FIFO 遺失量。未滿佇列的事件於重連後重送。
-- 事件優先傳送，因此顯示可能先收到事件再收到較早 DATA。無主機 ACK、持久化與 boot ID，無跨重啟 exactly-once 保證；GUI 去重限最近 256 個事件。GUI 次數表示本次接收到的獨立事件，離線或斷電可能遺失。
-- 原範例 heap 預留由 64 KB 調成 32 KB，stack 保留 28 KB；無新增動態配置。剩餘 RAM 由 linker 檢查。
-- 第一版只判斷明顯加速度變化；碰撞、快速翻轉、搬動也可能觸發，慢速揮動可能不觸發。
+STATUS／COUNTS 約每 2 秒傳送。GUI 的本次接收次數與板端累計分開顯示；未知候選不等於 OTHER，也不占事件 ID。
+舊 DATA、SWING 與 significant motion 仍可解析，但不會被當成新的 DON／KA。詳細重送、去重、模式與錯誤處理見指南。
 
 ## 驗證狀態
 
-**2026-11-19：已成功燒錄並完成基本實機驗證。** 使用者以 B-L475E-IOT01A1 實測確認，板端揮動偵測、Wi-Fi/TCP 傳輸及電腦 GUI 顯示正常；實測畫面可見三軸曲線、多筆 SWING 事件標記與揮動計數。
+| 功能 | 狀態 |
+| --- | --- |
+| 前版 SWING、Wi-Fi 傳輸與三軸 GUI | 2026-11-19 已成功燒錄並完成基本實機驗證 |
+| 六軸資料收集 | 使用者已完成 train／test 錄製並產生分析 |
+| 本版 DON／KA 韌體 | ARM GCC／CubeIDE 編譯通過，0 errors／0 warnings |
+| 電腦端 | 28 項 Python 測試通過，涵蓋 GUI、TCP、分類計數、模式與錄製／分析 |
+| C 程式 | 狀態機、FIFO 整合及 90 筆實際資料重播通過；候選／分類／時間戳與 Python 規則一致 |
+| 新版實際 DON／KA 操作、連續揮動與端到端延遲 | **尚未上板驗證** |
 
-![實機驗證：三軸加速度曲線、SWING 事件與揮動計數](docs/screenshots/swing_detection_verified.png)
+參數僅用 train 選擇，再以另一個 session 的 test 驗證：
 
-已確認的實機流程：揮動板子 → 板端偵測 SWING → Wi-Fi/TCP 傳送 → GUI 顯示事件與累計次數。此結果是基本功能驗證；精確取樣率、長時間穩定性、誤報／漏報統計、斷網恢復與 FIFO 溢位情境尚未逐項實測。
+| 類別 | train | test |
+| --- | --- | --- |
+| DON | 20／20 正確 | 10／10 正確 |
+| KA | 18／20 正確、2 次未觸發 | 10／10 正確 |
+| OTHER | 10／10 未誤觸發 | 5／5 未誤觸發 |
+| IDLE | 10／10 未誤觸發 | 5／5 未誤觸發 |
 
-已完成：
+此結果是單人固定握法、分開錄製試次的離線驗證，不能視為其他握法、使用者或連續節奏的 100% 準確率。
+原始動作 CSV／JSON 與本機分析輸出位於 `host/recordings/`，由 Git 忽略，這次沒有上傳。程式與重播工具有保留，沒有附帶本機資料的複本。
 
-- ARM GCC / CubeIDE Debug 編譯，0 errors / 0 warnings。
-- 實際 C 偵測器的主機測試：靜止／小擾動、XYZ 動作、持續搖動不重複、恢復後再觸發、冷卻、啟動及 tick 回捲。
-- Python 測試：SWING 與 significant-motion 區分、TCP 分段合併、錯誤格式、重連、port 釋放、時間重置；Tk GUI 測試計數、重送去重、曲線資料與清圖保留計數。
+Python 測試：在 host 目錄執行 `.venv\Scripts\python.exe -m unittest discover -v`。
+C 狀態機／本機資料重播方式見 [DON／KA 指南](DON_KA_GUIDE.md)。
 
-重跑 Python：在 host 目錄 `.venv\Scripts\python.exe -m unittest discover -v`。
-重跑 C：在 SwingDetection 目錄，以主機 GCC 執行：
+## 限制與待辦
 
-```powershell
-gcc -std=c11 -Wall -Wextra -Werror -Ifirmware/Projects/B-L475E-IOT01A/Applications/WiFi/WiFi_Client_Server/Inc tests/test_swing.c -o tests/test_swing.exe
-.\tests\test_swing.exe
-```
+- 在 52 Hz 下，觸發後約 211～212 ms 才完成決策，再加上 FIFO 處理、同步 Wi-Fi 阻塞與網路延遲。目前適合基本展示，尚不適合高速連打或嚴格節奏判定。
+- 新版六軸 4 KB FIFO 約可保存 6.5 秒。Wi-Fi 呼叫仍同步執行；FIFO 溢位或讀取異常會中斷候選並重設，不能復原缺失資料。
+- DATA 佇列 256 筆、事件佇列 64 筆；離線過久可能丟資料／事件，診斷計數會反映。沒有應用層事件 ACK、持久化或跨重啟 exactly-once 保證。
+- 舊 swing_detector.h 保留為歷史參考，現行韌體不再呼叫舊 SWING 演算法；不使用 significant motion 中斷代替咚／咖判定。
+- 下一步是上板測試 DON／KA 各 10 次、交替動作、一般搬動、模式切換與重連，再評估提前峰值判斷和更低延遲。
 
-## 重現步驟與後續完整實測
+## 主要檔案
 
-1. 啟動 GUI、燒錄並 Resume；靜置 10 秒，確認無 SWING，XYZ 合向量約 1000 mg。
-2. 觀察連續 DATA 時間約每 19／20 ms 一筆、每秒約 52 筆；不能用 GUI 每 100 ms 更新次數判定取樣率。
-3. 明顯揮動一次後停住 1～2 秒，預期 +1；重複 10 次，記錄漏報與重報。
-4. 連續快速來回搖動 2 秒，預期第一個事件後不再計數，直到符合安靜恢復；靜置 1 秒再揮應再 +1。
-5. 分別沿三軸測試；慢慢改變姿勢、輕碰桌面，記錄誤報以調 HIGH／LOW。
-6. 停止 GUI 5 秒並重新接收，觀察板子重連、事件重送與計數去重；確認 QUEUES 的 drop 是否增加。
-7. 中斷熱點超過 15 秒再恢復，檢查有無 SAMPLE GAP，確認資料中斷後先暖機／安靜再允許觸發。此項可能遺失樣本與事件，應記錄而非假設無漏報。
+| 檔案 | 用途 |
+| --- | --- |
+| firmware/.../Inc/gesture_detector.h | 板端 DON／KA 狀態機與可調參數 |
+| firmware/.../STM32CubeIDE/Application/User/swing_stream.c | FIFO 六軸讀取與事件 ID |
+| firmware/.../Src/main.c | Wi-Fi／TCP、事件佇列、模式與狀態傳送 |
+| firmware/.../Inc/mode_control.h | 模式指令解析 |
+| host/live_plot.py、tcp_server.py | GUI、雙向 TCP 與協定解析 |
+| host/recording.py、recording_panel.py | 錄製、自動存檔與品質檢查 |
+| host/analyze_recordings.py、study_gestures.py | 資料摘要與 train／test 規則分析 |
+| host/replay_c_gestures.py、tests/ | C 重播與軟體測試 |
 
-後續調校時可記錄：靜止誤報、10 次揮動接收幾次、連續晃動計數，以及序列埠的 SAMPLE GAP／drop 診斷；不需要提供 Wi-Fi 密碼。
+## 前版實測截圖
 
-ST HAL／CMSIS／BSP 與 WiFi_Client_Server 保留原版權及授權，詳見各檔案標頭。
+下圖為前版 SWING 基本實機驗證，不代表本次 DON／KA 已完成上板測試。
+
+![前版 SWING：三軸曲線、事件與接收計數](docs/screenshots/swing_detection_verified.png)
+
+## 來源與授權
+
+基於 ST STM32CubeL4 V1.18.2 WiFi_Client_Server，保留 HAL／CMSIS／BSP 的原始著作權與各目錄授權。LSM6DSL 設定參考 [ST 官方 datasheet](https://www.st.com/resource/en/datasheet/lsm6dsl.pdf)。

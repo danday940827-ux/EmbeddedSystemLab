@@ -18,6 +18,7 @@
 /* Includes ------------------------------------------------------------------*/
 #include "main.h"
 #include "swing_stream.h"
+#include "mode_control.h"
 #include "stm32l475e_iot01_accelero.h"
 
 /* Set 1 for serial-only diagnostics, 0 for Wi-Fi sensor streaming. */
@@ -80,19 +81,33 @@ static int SendLine(const char *line, uint16_t length)
 
 /* Main-context queues: drop oldest DATA when offline; retain EVENT for retry.
  * No sensor bus or Wi-Fi calls in interrupt context. */
-typedef struct { uint32_t seq, ms; int16_t xyz[3]; } Sample;
-typedef struct { uint32_t id, ms; } Event;
+typedef struct { uint32_t seq, ms; int16_t xyz[3]; int32_t gyro[3]; } Sample;
+typedef struct { uint32_t id, ms; GestureKind kind; } Event;
 static Sample samples[256];
 static Event events[64];
 static unsigned sr, sw, sn, er, ew, en;
 static uint32_t data_dropped, events_dropped;
-static void QueueSample(uint32_t seq,uint32_t ms,const int16_t *xyz,int swing,uint32_t id) {
+static uint32_t gesture_total, sample_gaps, don_total, ka_total, unknown_total;
+static StreamMode stream_mode = MODE_DEBUG;
+static CommandBuffer command_buffer;
+static uint32_t last_command_poll, last_heartbeat;
+static void QueueSample(uint32_t seq,uint32_t ms,const int16_t *xyz,const int32_t *gyro,const GestureDecision *decision,uint32_t id) {
+  gesture_total=id;
+  if (stream_mode==MODE_DEBUG) {
   if (sn==256) { sr=(sr+1)%256; sn--; data_dropped++; }
-  samples[sw]=(Sample){seq,ms,{xyz[0],xyz[1],xyz[2]}};
+  samples[sw]=(Sample){seq,ms,{xyz[0],xyz[1],xyz[2]},{gyro[0],gyro[1],gyro[2]}};
   sw=(sw+1)%256; sn++;
-  if (swing) {
+  }
+  GestureKind kind=decision->kind;
+  if (kind==GESTURE_UNKNOWN) unknown_total++;
+  if (kind==GESTURE_DON || kind==GESTURE_KA) {
+    if (kind==GESTURE_DON) don_total++; else ka_total++;
+    TERMOUT("GESTURE %s: id=%lu peak=%lu decision=%lu latency=%lu ms\r\n",
+      Gesture_Name(kind),(unsigned long)id,(unsigned long)decision->peak_ms,
+      (unsigned long)decision->decision_ms,
+      (unsigned long)(uint32_t)(decision->decision_ms-decision->onset_ms));
     if (en==64) { events_dropped++; return; }
-    events[ew]=(Event){id,ms}; ew=(ew+1)%64; en++;
+    events[ew]=(Event){id,decision->peak_ms,kind}; ew=(ew+1)%64; en++;
   }
 }
 static void ServiceSamples(void) {
@@ -104,6 +119,7 @@ static void ServiceSamples(void) {
     TERMOUT("QUEUES: data=%u events=%u data_drop=%lu event_drop=%lu\r\n",
       sn,en,(unsigned long)data_dropped,(unsigned long)events_dropped);
   }
+  if (result<0) sample_gaps++;
   if (result<0) TERMOUT("SAMPLE GAP: %s (detector reset); data_drop=%lu event_drop=%lu\r\n",
     result==-2?"FIFO overrun":"I2C error",(unsigned long)data_dropped,(unsigned long)events_dropped);
 }
@@ -116,19 +132,66 @@ static int FlushQueues(void) {
   /* Send events first. Pop only after complete send, enabling reconnect retry. */
   while (en) {
     Event e=events[er];
-    int len=snprintf(batch,sizeof(batch),"EVENT,%lu,%lu,SWING\n",(unsigned long)e.id,(unsigned long)e.ms);
+    int len=snprintf(batch,sizeof(batch),"EVENT,%lu,%lu,%s\n",(unsigned long)e.id,(unsigned long)e.ms,Gesture_Name(e.kind));
     if (!SendLine(batch,(uint16_t)len)) return 0;
     er=(er+1)%64; en--; ServiceSamples();
   }
   while (take<sn && take<16) {
     Sample *s=&samples[(sr+take)%256];
-    int len=snprintf(batch+n,sizeof(batch)-n,"DATA,%lu,%lu,%d,%d,%d\n",
-      (unsigned long)s->seq,(unsigned long)s->ms,s->xyz[0],s->xyz[1],s->xyz[2]);
+    int len=snprintf(batch+n,sizeof(batch)-n,"IMU,%lu,%lu,%d,%d,%d,%ld,%ld,%ld\n",
+      (unsigned long)s->seq,(unsigned long)s->ms,s->xyz[0],s->xyz[1],s->xyz[2],
+      (long)s->gyro[0],(long)s->gyro[1],(long)s->gyro[2]);
     if (len<=0 || (unsigned)len>=sizeof(batch)-n) break;
     n+=(unsigned)len; take++;
   }
   if (n && !SendLine(batch,(uint16_t)n)) return 0;
   sr=(sr+take)%256; sn-=take;
+  return 1;
+}
+
+/* Commands and network I/O stay in main context. No receive on every sample:
+ * poll at most 10 Hz with a short module socket-read wait. SPI/AT command
+ * overhead is additional; FIFO continues sampling during these calls. */
+static int HandleCommand(const char *line) {
+  uint32_t id=0;
+  StreamMode requested=stream_mode;
+  int result=line ? Mode_Parse(line,&id,&requested) : 0;
+  char reply[96];
+  if (result==2 && requested!=stream_mode) {
+    stream_mode=requested;
+    sr=sw=sn=0; /* Never replay DATA from before a mode boundary. */
+    TERMOUT("MODE: %s\r\n",Mode_Name(stream_mode));
+  }
+  int n=result ? snprintf(reply,sizeof(reply),"ACK,%lu,MODE,%s\n",
+      (unsigned long)id,Mode_Name(stream_mode)) :
+      snprintf(reply,sizeof(reply),"ERR,%lu,BAD_COMMAND\n",(unsigned long)id);
+  return n>0 && n<(int)sizeof(reply) && SendLine(reply,(uint16_t)n);
+}
+static int PollCommands(void) {
+  uint32_t now=HAL_GetTick();
+  if ((uint32_t)(now-last_command_poll)<100U) return 1;
+  last_command_poll=now;
+  uint8_t data[128]; uint16_t received=0;
+  WIFI_Status_t result=WIFI_ReceiveData(0,data,sizeof(data),&received,10);
+  ServiceSamples();
+  if (result!=WIFI_STATUS_OK || received>sizeof(data)) {
+    TERMOUT("TCP RX ERROR: reconnecting (status=%d).\r\n",(int)result);
+    return 0;
+  }
+  return Mode_Feed(&command_buffer,data,received,HandleCommand);
+}
+static int SendHeartbeat(void) {
+  uint32_t now=HAL_GetTick();
+  if ((uint32_t)(now-last_heartbeat)<2000U) return 1;
+  char line[160];
+  int n=snprintf(line,sizeof(line),"STATUS,%lu,%s,%lu,%lu,%lu,%lu\n",
+    (unsigned long)now,Mode_Name(stream_mode),(unsigned long)gesture_total,
+    (unsigned long)data_dropped,(unsigned long)events_dropped,(unsigned long)sample_gaps);
+  if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
+  n=snprintf(line,sizeof(line),"COUNTS,%lu,%lu,%lu,%lu\n",(unsigned long)now,
+    (unsigned long)don_total,(unsigned long)ka_total,(unsigned long)unknown_total);
+  if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
+  last_heartbeat=now;
   return 1;
 }
 
@@ -203,7 +266,7 @@ int main(void)
     TERMOUT("FIFO ERROR: reset to retry.\r\n");
     while (1) HAL_Delay(500);
   }
-  TERMOUT("SWING READY: FIFO 52Hz +/-2g; high=800mg low=250mg cooldown=700ms quiet=250ms\r\n");
+  TERMOUT("GESTURE READY: DON/KA, IMU6 52Hz +/-4g +/-1000dps; trigger=90dps window=200ms cooldown=350ms\r\n");
   while (1) {
     ServiceSamples();
     if (WIFI_Init()!=WIFI_STATUS_OK) { SamplingDelay(3000); continue; }
@@ -213,12 +276,20 @@ int main(void)
     }
     ServiceSamples();
     if (WIFI_OpenClientConnection(0,WIFI_TCP_PROTOCOL,"SWING",RemoteIP,RemotePORT,0)==WIFI_STATUS_OK) {
-      TERMOUT("TCP connected; streaming buffered 52Hz samples.\r\n");
+      TERMOUT("TCP connected; mode=%s, commands enabled.\r\n",Mode_Name(stream_mode));
+      memset(&command_buffer,0,sizeof(command_buffer));
+      last_command_poll=HAL_GetTick()-100U;
+      last_heartbeat=HAL_GetTick()-2000U;
       BSP_LED_Off(LED2);
-      while (1) {
+      const char info[]="INFO,IMU6_V1,52,4,1000\nCLASSIFIER,TAIKO_GYRO_V1\n";
+      if (SendLine(info,(uint16_t)(sizeof(info)-1))) {
+        while (1) {
         ServiceSamples();
-        if (!FlushQueues()) break;
+        if (!PollCommands()) break;
+        ServiceSamples();
+        if (!FlushQueues() || !SendHeartbeat()) break;
         HAL_Delay(5);
+        }
       }
     }
     BSP_LED_On(LED2);

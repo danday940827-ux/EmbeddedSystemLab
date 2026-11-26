@@ -18,4 +18,4 @@ homeworks
 
 ## Final Project
 
-- [SwingDetection — 揮動偵測](final_project/SwingDetection/README.md)：52 Hz FIFO、板端 SWING 偵測、Wi-Fi/TCP 傳輸與 GUI 揮動計數；已成功燒錄並完成基本實機驗證。
+- [SwingDetection — 空中 DON／KA 手勢辨識](final_project/SwingDetection/README.md)：六軸 FIFO、板端咚／咖分類、Wi-Fi/TCP 事件、GUI 模式切換與標記錄製；C 重播與軟體驗證通過，新版分類尚待上板實測。
