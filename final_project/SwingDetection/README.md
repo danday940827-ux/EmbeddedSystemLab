@@ -4,6 +4,10 @@
 
 硬體：STM32L475VGT6／B-L475E-IOT01A1。開發環境：Windows、STM32CubeIDE 2.2.0、Python＋Tkinter＋Matplotlib。
 
+## 2026-11-26 更新2
+
+   去看docs裡面的檔案
+
 ## 2026-11-26 更新
 
 本次從「判斷有沒有揮動」進一步加入：
