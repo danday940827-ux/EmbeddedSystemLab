@@ -4,7 +4,7 @@
 
 硬體：STM32L475VGT6／B-L475E-IOT01A1。開發環境：Windows、STM32CubeIDE 2.2.0、Python＋Tkinter＋Matplotlib。
 
-## 最新版本：±8 g 與校正自動還原 V4
+## 最新版本：±8 g 與校正自動還原 V4 校正請參考RANGE_CALIBRATION_GUIDE.md 校正指南
 
 加速度量程改為 ±8 g，正確換算 mg，保留 500 mg／600 mg 的物理判定門檻，並同步更新 GUI、錄製與校正的量程檢查。GUI 新增量程取消的樣本數／候選次數與最近時間，較大動作不再因舊 3900 mg 保護而被取消。
 
