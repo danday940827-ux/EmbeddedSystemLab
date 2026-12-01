@@ -168,3 +168,5 @@ C 狀態機／本機資料重播方式見 [DON／KA 指南](DON_KA_GUIDE.md)。
 ## 來源與授權
 
 基於 ST STM32CubeL4 V1.18.2 WiFi_Client_Server，保留 HAL／CMSIS／BSP 的原始著作權與各目錄授權。LSM6DSL 設定參考 [ST 官方 datasheet](https://www.st.com/resource/en/datasheet/lsm6dsl.pdf)。
+
+同伴首次操作請依 [板子方向校正逐步指南](DIRECTION_GUIDE.md) 完成握法確認、DON／KA 校正與四方向驗收。
