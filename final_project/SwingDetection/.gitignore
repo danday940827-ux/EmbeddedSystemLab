@@ -24,3 +24,6 @@ host/recordings/
 # Per-computer acknowledged direction calibration
 host/direction_settings.json
 host/direction_settings.json.tmp
+
+# Per-computer Taiko audio offset
+host/taiko_local.json
