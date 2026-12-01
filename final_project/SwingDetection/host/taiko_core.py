@@ -1,4 +1,11 @@
-"""Taiko chart parsing and judging. Pure logic: all times are song time in ms, 0 = audio start."""
+"""Taiko chart parsing, judging, board time alignment and calibration.
+
+Pure logic. Song times are ms with 0 = audio start; host times are ms on the PC's perf_counter clock;
+board times are ms on the board's own clock.
+"""
+import statistics
+from collections import deque
+from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
@@ -135,10 +142,12 @@ class Judge:
                 return i, grade, dt
         return None
 
-    def expire(self, now_ms: float) -> list[int]:
+    def expire(self, now_ms: float, grace_ms: float = 0) -> list[int]:
+        """Miss every unjudged note more than WINDOW_MS + grace_ms in the past.
+        grace_ms keeps a note open while a late board event for it can still arrive."""
         missed = []
         notes = self.chart.notes
-        while self._open < len(notes) and now_ms > notes[self._open].t_ms + WINDOW_MS:
+        while self._open < len(notes) and now_ms > notes[self._open].t_ms + WINDOW_MS + grace_ms:
             if self.grades[self._open] is None:
                 self._record(self._open, Grade.BAD)
                 missed.append(self._open)
@@ -154,3 +163,124 @@ class Judge:
         self.score += SCORE[grade]
         self.combo = 0 if grade is Grade.BAD else self.combo + 1
         self.max_combo = max(self.max_combo, self.combo)
+
+
+def nearest_dt(notes: tuple[Note, ...], kind: Kind, t_ms: float) -> float | None:
+    """Signed ms from the nearest note of the same kind to t_ms."""
+    return min((t_ms - note.t_ms for note in notes if note.kind is kind), key=abs, default=None)
+
+
+class Align(Enum):
+    RECEIVE = 'RECEIVE'          # when the event reached the PC
+    BOARD_CLOCK = 'BOARD_CLOCK'  # the swing peak on the board clock, mapped to the PC clock
+
+
+SYNC_WINDOW_MS = 60000
+SYNC_SKEW_SPAN_MS = 10000  # fit the skew only once the samples span this much board time
+SYNC_PAIR_MIN_MS = 1000    # one heartbeat's STATUS, COUNTS and DIAG arrive together: no slope between them
+
+
+class ClockSync:
+    """Maps board time to host time from board messages stamped with their send time.
+
+    The board clock runs up to about 0.6 % fast or slow (MSI without LSE), so host_ms - board_ms is a line
+    in board_ms, and each sample sits above it by its network delay. The skew is the median slope between
+    samples (Theil-Sen), which the few large Wi-Fi delays barely move; the line then rests on the least
+    delayed sample. to_host(peak_ms) then lands on the swing peak plus that smallest delay, a constant the
+    calibrated BOARD_CLOCK offset absorbs.
+    """
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self) -> None:
+        self._samples: deque[tuple[float, float]] = deque()  # (host_ms, board_ms)
+
+    def add(self, host_ms: float, board_ms: float) -> None:
+        if self._samples and board_ms < self._samples[-1][1]:
+            self.reset()  # board rebooted: its clock restarted
+        self._samples.append((host_ms, board_ms))
+        while self._samples[0][0] < host_ms - SYNC_WINDOW_MS:
+            self._samples.popleft()
+
+    def __len__(self) -> int:
+        return len(self._samples)
+
+    def offset(self) -> float | None:
+        """host_ms - board_ms at the newest sample."""
+        if not self._samples:
+            return None
+        board_ms = self._samples[-1][1]
+        return self.to_host(board_ms) - board_ms
+
+    def to_host(self, board_ms: float) -> float | None:
+        if not self._samples:
+            return None
+        diffs = [(board, host - board) for host, board in self._samples]
+        skew = 0.0
+        if diffs[-1][0] - diffs[0][0] >= SYNC_SKEW_SPAN_MS:
+            skew = statistics.median((d2 - d1) / (b2 - b1) for i, (b1, d1) in enumerate(diffs)
+                                     for b2, d2 in diffs[i + 1:] if b2 - b1 >= SYNC_PAIR_MIN_MS)
+        intercept = min(diff - skew * board for board, diff in diffs)
+        return board_ms + intercept + skew * board_ms
+
+
+@dataclass(frozen=True)
+class BoardHit:
+    kind: Kind
+    event_id: int
+    peak_ms: int
+    host_ms: Mapping[Align, float | None]  # RECEIVE: receipt time; BOARD_CLOCK: peak via ClockSync, None before sync
+
+
+def board_song_ms(hit: BoardHit, origin_ms: float, offsets: Mapping[Align, float]) -> dict[Align, float | None]:
+    """Song time of a board swing under each alignment. origin_ms is the host time of song time 0."""
+    return {align: None if host is None else host - origin_ms - offsets[align] for align, host in hit.host_ms.items()}
+
+
+def pick(times: Mapping[Align, float | None], align: Align) -> tuple[float, Align]:
+    """The time to judge with, and the alignment it came from: RECEIVE when align has no time yet."""
+    if times[align] is None:
+        return times[Align.RECEIVE], Align.RECEIVE
+    return times[align], align
+
+
+KEY = 'key'  # calibration column of the keyboard; the board's columns are the Align members
+CAL_BPM = 100
+CAL_BEAT_MS = 60000 / CAL_BPM
+CAL_COUNT_IN = 4
+CAL_BEATS = 8
+CAL_MIN_HITS = 6
+
+
+class Calibration:
+    """Tap along with a metronome: CAL_COUNT_IN beats to listen, then CAL_BEATS beats to hit.
+
+    Per column and beat it keeps the first hit's raw offset: its song time before calibration minus the
+    beat. A column's median raw offset is its calibrated offset.
+    """
+
+    def __init__(self):
+        self.beats_ms = tuple((CAL_COUNT_IN + i) * CAL_BEAT_MS for i in range(CAL_BEATS))
+        self.offsets: dict[str | Align, list[float | None]] = {column: [None] * CAL_BEATS for column in (KEY, *Align)}
+
+    def add(self, raw_ms: Mapping[str | Align, float | None], corrected_ms: float) -> int | None:
+        """Record one hit and return its beat index, or None when it is off the hit beats or the beat
+        already has a hit. raw_ms maps the hit's columns to song time before calibration (None: not
+        measured). corrected_ms, the hit with today's offsets applied, picks the beat, so a board event
+        that arrives more than half a beat late still lands on its own beat."""
+        beat = round((corrected_ms - self.beats_ms[0]) / CAL_BEAT_MS)
+        if not 0 <= beat < CAL_BEATS or any(self.offsets[column][beat] is not None for column in raw_ms):
+            return None
+        for column, t in raw_ms.items():
+            if t is not None:
+                self.offsets[column][beat] = t - self.beats_ms[beat]
+        return beat
+
+    def hits(self, column: str | Align) -> list[float]:
+        return [offset for offset in self.offsets[column] if offset is not None]
+
+    def medians(self) -> dict[str | Align, float]:
+        """Median raw offset of every column with at least CAL_MIN_HITS hits."""
+        return {column: statistics.median(self.hits(column)) for column in self.offsets
+                if len(self.hits(column)) >= CAL_MIN_HITS}

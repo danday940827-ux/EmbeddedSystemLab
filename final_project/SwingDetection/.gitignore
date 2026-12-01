@@ -25,5 +25,7 @@ host/recordings/
 host/direction_settings.json
 host/direction_settings.json.tmp
 
-# Per-computer Taiko audio offset
+# Per-computer Taiko offsets and settings, and per-play board hit logs
 host/taiko_local.json
+host/taiko_local.json.tmp
+host/taiko_logs/
