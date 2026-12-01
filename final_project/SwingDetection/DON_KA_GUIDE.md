@@ -1,8 +1,19 @@
-# DON／KA 板端辨識第一版
+# DON／KA 板端辨識 — OR V2（歷史紀錄）
 
-板端現在直接使用三軸陀螺儀，將一次空中揮擊判定為 DON、KA 或未確定候選。
+最新方向限制 V3 請見 [DIRECTION_GUIDE.md](DIRECTION_GUIDE.md)。V3 需先做下揮／左揮校正，不沿用本頁舊版辨識率。
+
+板端以「動態加速度 OR 角速度」啟動候選，再以兩路分類結果判定 DON／KA。加速度路徑可以獨立輸出結果，沒有旋轉不是拒絕動作的理由。
 依據使用者錄製的 train／test 設計，適用於 **右手、板面朝上、USB 向左** 的固定握法。
 此階段用於基本動作展示，尚未完成高速連打或節奏遊戲的低延遲驗證。
+
+## 2026-12-01 更新
+
+- 入口為：動態加速度至少 500 mg 連續兩筆，**或**角速度至少 90°/s 連續兩筆。各路獨立計數，不把「一筆加速度＋下一筆角速度」拼成兩筆達標。
+- 加速度使用 Q8 IIR（alpha=1/16）估計慢變基線，扣除後做判定；這是近似重力處理，不是精準世界座標加速度。
+- 約 200 ms 的共同視窗同時累計加速度與陀螺儀特徵。加速度可獨立分類 DON／KA，陀螺儀也可獨立分類；兩路一致或只有一路確定時接受，兩路明確衝突時列為 UNKNOWN。
+- 保留 350 ms 冷卻；再次待命需加速度低於 150 mg **且**角速度低於 25°/s，連續 8 筆。恢復採 AND 是為了避免仍在收手時重複計數，與觸發的 OR 不同。
+- 更新 GUI 韌體識別為「加速度 OR 角速度入口」。事件、模式與錄製格式不變，請重新燒錄並重開 GUI。
+- 序列埠每個完成的候選會印 `CANDIDATE`，包含 src（1=角速度入口、2=加速度入口、3=兩者）、兩路分類、最後結果與時間。src 指候選開始時的入口，不代表整段只有該感測器動作。
 
 ## 啟動與燒錄
 
@@ -36,22 +47,24 @@
 
 | 項目 | 設定 |
 | --- | --- |
-| 資料 | 52 Hz，陀螺儀 mdps，先扣除固定靜止偏移 |
-| 初始待命 | 合成角速度低於 25°/s，連續 8 筆 |
-| 開始觸發 | 合成角速度至少 90°/s，連續 2 筆 |
+| 資料 | 52 Hz，加速度 mg／角速度 mdps，慢變基線／固定 gyro 偏移補償 |
+| 初始待命 | 動態加速度低於 150 mg 且角速度低於 25°/s，連續 8 筆 |
+| 開始觸發 | 動態加速度至少 500 mg 連續 2 筆，OR 角速度至少 90°/s 連續 2 筆 |
 | 分析 | 保留觸發前 3 筆，累計觸發後至少 200 ms |
-| DON | Y 軸平方和占總平方和至少 55%，且正向 GY 峰值至少 80°/s |
-| KA | Z 軸平方和占總平方和至少 55%，且正向 GZ 峰值至少 80°/s |
+| 角速度 DON | Y 軸平方和占比至少 55%，正向 GY 峰值至少 80°/s |
+| 加速度 DON | 動態 Z 軸平方和占比至少 55%，該軸絕對峰值至少 600 mg |
+| 角速度 KA | Z 軸平方和占比至少 55%，正向 GZ 峰值至少 80°/s |
+| 加速度 KA | 動態 Y 軸平方和占比至少 55%，該軸絕對峰值至少 600 mg |
 | 未確定 | 有候選，但兩類條件都不滿足；只增加診斷計數，不傳擊打事件 |
-| 恢復 | 決策後重新累計連續 8 筆低於 25°/s，且距上次觸發起點至少 350 ms |
+| 恢復 | 決策後兩種量都低於各自恢復門檻連續 8 筆，且距上次觸發起點至少 350 ms |
 
 固定偏移為 train 的 IDLE 中位數：GX=2.520、GY=-3.955、GZ=-0.875 °/s。
 本版 **不會自動重新估計偏移**，以便維持先前已驗證的規則。開機靜止是為了進入待命狀態，不代表做了自動校正。
 若換板子、握法、持板角度或溫度變化造成漂移，應重新檢查資料與規則，而不是假設門檻仍通用。
 
 能量以 64-bit 整數平方和累計，不計算平方根；正常實測數位範圍下乘法與能量比較不超出 int64。
-回彈負峰不會單獨滿足正向峰值條件；冷卻與安靜恢復另外降低一次動作重複觸發的機會。
-FIFO 溢位、錯誤讀取重設或明顯時間缺口會清除進行中的候選；陀螺儀接近數位滿刻度也會重設偵測器，需再次安靜後才待命。
+角速度路徑仍使用正向峰值；加速度路徑使用絕對峰值，因此較大的上抬／收手也可能形成候選，需實測回位是否多算。冷卻與雙感測器安靜恢復降低重複觸發機會，但不是保證。
+FIFO 溢位、錯誤讀取重設或明顯時間缺口會清除進行中的候選；任一加速度軸至少 3900 mg 或陀螺儀接近數位滿刻度也會重設偵測器，需再次安靜後才待命。
 
 原 `swing_detector.h` 保留作為前版與測試參考，**目前韌體不再呼叫其 800 mg／700 ms 判斷**。
 
@@ -61,7 +74,7 @@ FIFO 溢位、錯誤讀取重設或明顯時間缺口會清除進行中的候選
 
 ```text
 INFO,IMU6_V1,52,4,1000
-CLASSIFIER,TAIKO_GYRO_V1
+CLASSIFIER,TAIKO_OR_V2
 EVENT,1,12345,DON
 EVENT,2,13500,KA
 STATUS,14000,DEBUG,2,0,0,0
@@ -84,16 +97,15 @@ GUI 去重範圍仍限最近 256 個事件。
 
 ## 驗證與延遲限制
 
-以既有 60 筆 train 與 30 筆 test 重播實際 C header，所有 DON／KA／UNKNOWN 候選與時間戳均與已鎖定的 Python 規則一致。
-未依本次 test 調整門檻：train DON 20/20、KA 18/20，20 筆 OTHER／IDLE 沒有誤觸發；test DON 10/10、KA 10/10，10 筆 OTHER／IDLE 沒有誤觸發。
-train 的兩次 KA 因主軸混合被拒絕；不是把它們硬改標為 DON。
+OR V2 使用原先資料分析得到的門檻，沒有用新的實機資料調參。以既有 60 筆 train 與 30 筆歷史 test 重播實際 C header，所有 DON／KA／UNKNOWN 候選與時間戳均與獨立整數 Python 參考一致。
 
-這只是單人固定握法、分開錄製的試次結果，不代表連續節奏或不同使用者可達相同辨識率。
-每次決策窗在 52 Hz 約需 211～212 ms，加上觸發判定、FIFO 處理等待、同步 Wi-Fi 阻塞與網路延遲，實際顯示會更晚。
-目前 350 ms 與安靜恢復條件不適合高速連打；不要以它宣稱已達成節奏遊戲的低延遲需求。
+本次離線回放：train DON 20/20、KA 20/20、OTHER／IDLE 20 筆均未誤觸發；歷史 test DON 10/10、KA 10/10、OTHER／IDLE 10 筆均未誤觸發，沒有重複事件。歷史 test 已參與過開發比較，**不是全新盲測，也不是實機辨識率保證**。
 
-已通過韌體編譯、C 狀態機／FIFO 整合測試與 28 項 Python GUI／TCP／錄製／分析測試。
-資料與驗證輸出仍位於被 Git 忽略的 `host/recordings/gesture_study_v1/`，不會自動上傳原始動作資料或憑證。
+純加速度／零旋轉的 C 合成測試能分別輸出 DON／KA；原始角速度路徑、兩路衝突拒絕、回彈、掉樣、飽和及計時回捲也有測試。原資料仍包含明顯旋轉，實際少轉腕動作與連續回位須上板確認。
+
+仍需約 211～212 ms 決策窗，加上 FIFO、Wi-Fi 阻塞與網路延遲。這次沒有縮短決策時間，350 ms＋安靜恢復也不適合高速連打。
+
+韌體編譯、C 狀態機／FIFO 整合與 Python 測試通過。**OR V2 尚未上板實測。** 本機 `host/recordings/gesture_study_v1/or_v2_c_replay.json` 保存重播結果；錄製資料、憑證與編譯產物不會自動上傳。
 
 ## 重跑實際 C 重播
 
@@ -107,6 +119,6 @@ gcc -std=c11 -Wall -Wextra -Werror -Ifirmware/Projects/B-L475E-IOT01A/Applicatio
 在 host 目錄執行（需保有本機資料）：
 
 ```powershell
-.\.venv\Scripts\python.exe replay_c_gestures.py --executable ..\tests\test_gesture_detector.exe --study recordings\gesture_study_v1\locked_parameters.json --train recordings\20261126T051145Z_591312f6 --test recordings\20261126T052546Z_532236a1 --output recordings\gesture_study_v1\c_replay_verification.json
+.\.venv\Scripts\python.exe replay_c_gestures.py --executable ..\tests\test_gesture_detector.exe --study recordings\gesture_study_v1\locked_parameters.json --train recordings\20261126T051145Z_591312f6 --test recordings\20261126T052546Z_532236a1 --variant or-v2 --output recordings\gesture_study_v1\or_v2_c_replay.json
 .\.venv\Scripts\python.exe -m unittest discover -v
 ```

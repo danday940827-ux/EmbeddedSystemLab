@@ -5,6 +5,7 @@ import time
 import tkinter as tk
 from tkinter import ttk
 from recording import LABELS, CONFIG
+from sensor_config import SUPPORTED_CONFIGS
 
 
 class RecordingPanel:
@@ -48,10 +49,10 @@ class RecordingPanel:
         self.exclude.pack(side='left')
         self.retry = ttk.Button(buttons, text='重試儲存', command=self.recorder.retry_save)
         self.retry.pack(side='left', padx=6)
-        self.result = tk.StringVar(value='DON：直下揮；KA：右外側斜下揮；OTHER：一般搬動；IDLE：靜止。')
+        self.result = tk.StringVar(value='DON／DOWN：下揮；KA／LEFT：左揮；UP／RIGHT：反向測試；OTHER：搬動；IDLE：靜止。')
         ttk.Label(frame, textvariable=self.result, wraplength=780).pack(anchor='w')
         self.counts = tk.StringVar()
-        ttk.Label(frame, textvariable=self.counts).pack(anchor='w', pady=8)
+        ttk.Label(frame, textvariable=self.counts, wraplength=780).pack(anchor='w', pady=8)
         self.path = tk.StringVar(value=str(self.recorder.folder))
         ttk.Label(frame, text='每筆自動儲存 CSV＋JSON，無須另按匯出：').pack(anchor='w')
         ttk.Entry(frame, textvariable=self.path, state='readonly').pack(fill='x', pady=4)
@@ -81,12 +82,15 @@ class RecordingPanel:
 
     def begin_countdown(self):
         s = self.recorder.snapshot()
+        if self.app.direction_calibration.busy:
+            self.show_start_error('請先完成方向校正，再開始錄製。')
+            return
         if self.busy or self.analyzing:
             return
         if not self.app.connected or self.app.pending_mode or self.app.current_mode != 'DEBUG' or s['mode'] != 'DEBUG':
             self.show_start_error('請先在主視窗切換調校模式，並等待板端確認。')
             return
-        if s['info'] != CONFIG:
+        if s['info'] not in SUPPORTED_CONFIGS:
             self.show_start_error('尚未收到六軸設定：請確認新韌體與連線。')
             return
         if not s['fresh']:

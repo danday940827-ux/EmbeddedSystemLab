@@ -58,7 +58,7 @@ class RecordingTests(unittest.TestCase):
     def test_gap_and_clipping_are_not_silently_accepted(self):
         self.rec.begin('KA')
         self.rec.ingest('imu', (1, 1000, 0, 0, 1000, 0, 0, 0))
-        self.rec.ingest('imu', (3, 1080, 3990, 0, 1000, 1140000, 0, 0))
+        self.rec.ingest('imu', (3, 1080, 7900, 0, 1000, 1140000, 0, 0))
         self.rec.finish('user_cancelled')
         flags = self.rec.snapshot()['result']['flags']
         for flag in ('sequence_gap', 'sample_interval', 'accel_clipping', 'gyro_clipping', 'user_cancelled', 'too_few_samples'):
@@ -122,7 +122,7 @@ class RecordingTests(unittest.TestCase):
         self.assertAlmostEqual(float(row['gx_relative_rotation_deg']), 0)
 
     def test_wire_format_and_legacy_recording_guard(self):
-        self.assertEqual(parse_message(b'INFO,IMU6_V1,52,4,1000'), ('sensor_info', CONFIG))
+        self.assertEqual(parse_message(b'INFO,IMU6_V1,52,4,1000'), ('sensor_info', ('IMU6_V1',52,4,1000)))
         self.assertEqual(parse_message(b'IMU,1,200,1,2,1000,-3500,0,7000'),
                          ('imu', (1, 200, 1, 2, 1000, -3500, 0, 7000)))
         for bad in (b'IMU,1,2,3,4,5,6,7', b'IMU,1,2,0,0,0,9999999,0,0', b'INFO,IMU6_V1,104,4,1000'):

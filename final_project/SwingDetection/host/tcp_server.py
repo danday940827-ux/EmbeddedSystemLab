@@ -1,6 +1,7 @@
 """Receive newline-delimited Lab2 acceleration samples over TCP."""
 import argparse
 import socket
+from sensor_config import SUPPORTED_CONFIGS
 
 
 def parse_sample(line):
@@ -26,19 +27,32 @@ def uint32(text):
 
 def parse_message(line):
     if line.startswith(b'CLASSIFIER,'):
-        if line.strip() != b'CLASSIFIER,TAIKO_GYRO_V1':
+        if line.strip() not in (b'CLASSIFIER,TAIKO_GYRO_V1', b'CLASSIFIER,TAIKO_OR_V2', b'CLASSIFIER,TAIKO_DIRECTION_V3', b'CLASSIFIER,TAIKO_DIRECTION_V4'):
             raise ValueError('Unknown gesture classifier')
-        return 'classifier_info', 'TAIKO_GYRO_V1'
+        return 'classifier_info', line.decode('ascii').strip().split(',')[1]
+    if line.startswith(b'DIRECTION,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) != 3 or any(v not in ('-1','0','1') for v in fields[1:]):
+            raise ValueError('Invalid direction status')
+        return 'direction_status', tuple(map(int,fields[1:]))
     if line.startswith(b'COUNTS,'):
         fields = line.decode('ascii').strip().split(',')
         if len(fields) != 5:
             raise ValueError('Expected COUNTS,ms,don,ka,unknown')
         return 'gesture_counts', tuple(uint32(v) for v in fields[1:])
+    if line.startswith(b'DIAG,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields)!=7:
+            raise ValueError('Invalid diagnostics')
+        values=tuple(uint32(v) for v in fields[1:])
+        if values[-1]>3: raise ValueError('Invalid clip reason')
+        return 'diagnostics', values
     if line.startswith(b'INFO,'):
         fields = line.decode('ascii').strip().split(',')
-        if fields != ['INFO', 'IMU6_V1', '52', '4', '1000']:
-            raise ValueError('Unsupported IMU configuration')
-        return 'sensor_info', ('IMU6_V1', 52, 4, 1000)
+        if len(fields)!=5: raise ValueError('Invalid IMU configuration')
+        info=(fields[1],*(uint32(v) for v in fields[2:]))
+        if info not in SUPPORTED_CONFIGS: raise ValueError('Unsupported IMU configuration')
+        return 'sensor_info', info
     if line.startswith(b'IMU,'):
         fields = line.decode('ascii').strip().split(',')
         if len(fields) != 9:
@@ -49,6 +63,8 @@ def parse_message(line):
         return 'imu', row
     if line.startswith((b'ACK,', b'ERR,', b'STATUS,')):
         fields = line.decode('ascii').strip().split(',')
+        if fields[0] == 'ACK' and len(fields) == 5 and fields[2] == 'DIRECTION' and all(v in ('-1','0','1') for v in fields[3:]):
+            return 'direction_ack', (uint32(fields[1]),int(fields[3]),int(fields[4]))
         if fields[0] == 'ACK' and len(fields) == 4 and fields[2] == 'MODE' and fields[3] in MODES:
             return 'mode_ack', (uint32(fields[1]), fields[3])
         if fields[0] == 'ERR' and len(fields) == 3 and fields[2] == 'BAD_COMMAND':
@@ -91,7 +107,7 @@ def receive(conn):
             if kind in ('motion', 'swing', 'don', 'ka'):
                 print(f'{kind.upper()}: event={value[0]} board_time={value[1]} ms', flush=True)
                 continue
-            if kind in ('mode_ack', 'command_error', 'board_status', 'sensor_info', 'imu', 'classifier_info', 'gesture_counts'):
+            if kind in ('mode_ack', 'command_error', 'board_status', 'sensor_info', 'imu', 'classifier_info', 'gesture_counts', 'direction_status', 'direction_ack', 'diagnostics'):
                 print(f'{kind.upper()}: {value}', flush=True)
                 continue
             seq, ms, x, y, z = value

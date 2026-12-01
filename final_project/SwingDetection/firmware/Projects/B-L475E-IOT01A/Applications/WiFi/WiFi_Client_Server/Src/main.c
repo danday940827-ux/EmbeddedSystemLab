@@ -32,7 +32,7 @@
 /* Update SSID and PASSWORD with own Access point settings */
 #include "wifi_config_local.h"
 
-uint8_t RemoteIP[] = {10,156,82,1};
+uint8_t RemoteIP[] = {10,108,123,1};
 #define RemotePORT	8002
 
 #define WIFI_WRITE_TIMEOUT 200
@@ -87,18 +87,35 @@ static Sample samples[256];
 static Event events[64];
 static unsigned sr, sw, sn, er, ew, en;
 static uint32_t data_dropped, events_dropped;
+static uint32_t accel_clip_samples,gyro_clip_samples,clip_cancelled,last_clip_ms;
+static uint8_t last_clip_reason;
 static uint32_t gesture_total, sample_gaps, don_total, ka_total, unknown_total;
 static StreamMode stream_mode = MODE_DEBUG;
 static CommandBuffer command_buffer;
 static uint32_t last_command_poll, last_heartbeat;
 static void QueueSample(uint32_t seq,uint32_t ms,const int16_t *xyz,const int32_t *gyro,const GestureDecision *decision,uint32_t id) {
   gesture_total=id;
+  if (decision->cancel_reason) {
+    if (decision->cancel_reason&1U) accel_clip_samples++;
+    if (decision->cancel_reason&2U) gyro_clip_samples++;
+    if (decision->candidate_cancelled) clip_cancelled++;
+    last_clip_ms=ms; last_clip_reason=decision->cancel_reason;
+    TERMOUT("CLIP time=%lu reason=%u candidate_cancelled=%u\r\n",(unsigned long)ms,
+      (unsigned)last_clip_reason,(unsigned)decision->candidate_cancelled);
+  }
   if (stream_mode==MODE_DEBUG) {
   if (sn==256) { sr=(sr+1)%256; sn--; data_dropped++; }
   samples[sw]=(Sample){seq,ms,{xyz[0],xyz[1],xyz[2]},{gyro[0],gyro[1],gyro[2]}};
   sw=(sw+1)%256; sn++;
   }
   GestureKind kind=decision->kind;
+  if (kind!=GESTURE_NONE)
+    TERMOUT("CANDIDATE src=%u gyro=%s accel=%s result=%s onset=%lu decision=%lu\r\n",
+      (unsigned)decision->trigger_mask,Gesture_Name(decision->gyro_kind),Gesture_Name(decision->accel_kind),
+      Gesture_Name(kind),(unsigned long)decision->onset_ms,(unsigned long)decision->decision_ms);
+  if (kind!=GESTURE_NONE)
+    TERMOUT("DIRECTION early_y=%d early_z=%d accepted=%u\r\n",
+      (int)decision->direction_sign[1],(int)decision->direction_sign[2],(unsigned)decision->direction_ok);
   if (kind==GESTURE_UNKNOWN) unknown_total++;
   if (kind==GESTURE_DON || kind==GESTURE_KA) {
     if (kind==GESTURE_DON) don_total++; else ka_total++;
@@ -155,6 +172,18 @@ static int FlushQueues(void) {
 static int HandleCommand(const char *line) {
   uint32_t id=0;
   StreamMode requested=stream_mode;
+  int8_t down=0,left=0;
+  int dir=line ? Direction_Parse(line,&id,&down,&left) : 0;
+  if (dir) {
+    if (dir==2) {
+      SwingStream_SetDirections(down,left);
+      TERMOUT("DIRECTION CONFIG: down=%d left=%d\r\n",(int)down,(int)left);
+    }
+    SwingStream_GetDirections(&down,&left);
+    char ack[80];
+    int length=snprintf(ack,sizeof(ack),"ACK,%lu,DIRECTION,%d,%d\n",(unsigned long)id,(int)down,(int)left);
+    return length>0 && length<(int)sizeof(ack) && SendLine(ack,(uint16_t)length);
+  }
   int result=line ? Mode_Parse(line,&id,&requested) : 0;
   char reply[96];
   if (result==2 && requested!=stream_mode) {
@@ -190,6 +219,13 @@ static int SendHeartbeat(void) {
   if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
   n=snprintf(line,sizeof(line),"COUNTS,%lu,%lu,%lu,%lu\n",(unsigned long)now,
     (unsigned long)don_total,(unsigned long)ka_total,(unsigned long)unknown_total);
+  if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
+  int8_t down,left; SwingStream_GetDirections(&down,&left);
+  n=snprintf(line,sizeof(line),"DIRECTION,%d,%d\n",(int)down,(int)left);
+  if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
+  n=snprintf(line,sizeof(line),"DIAG,%lu,%lu,%lu,%lu,%lu,%u\n",(unsigned long)now,
+    (unsigned long)accel_clip_samples,(unsigned long)gyro_clip_samples,(unsigned long)clip_cancelled,
+    (unsigned long)last_clip_ms,(unsigned)last_clip_reason);
   if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
   last_heartbeat=now;
   return 1;
@@ -266,7 +302,7 @@ int main(void)
     TERMOUT("FIFO ERROR: reset to retry.\r\n");
     while (1) HAL_Delay(500);
   }
-  TERMOUT("GESTURE READY: DON/KA, IMU6 52Hz +/-4g +/-1000dps; trigger=90dps window=200ms cooldown=350ms\r\n");
+  TERMOUT("GESTURE READY: DON/KA, IMU6 52Hz +/-8g +/-1000dps; trigger=500mg OR 90dps window=200ms cooldown=350ms\r\n");
   while (1) {
     ServiceSamples();
     if (WIFI_Init()!=WIFI_STATUS_OK) { SamplingDelay(3000); continue; }
@@ -281,7 +317,7 @@ int main(void)
       last_command_poll=HAL_GetTick()-100U;
       last_heartbeat=HAL_GetTick()-2000U;
       BSP_LED_Off(LED2);
-      const char info[]="INFO,IMU6_V1,52,4,1000\nCLASSIFIER,TAIKO_GYRO_V1\n";
+      const char info[]="INFO,IMU6_V1,52,8,1000\nCLASSIFIER,TAIKO_DIRECTION_V4\n";
       if (SendLine(info,(uint16_t)(sizeof(info)-1))) {
         while (1) {
         ServiceSamples();

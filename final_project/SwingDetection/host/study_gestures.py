@@ -11,6 +11,7 @@ import math
 import statistics
 from collections import Counter, deque
 from pathlib import Path
+from sensor_config import SUPPORTED_CONFIGS
 
 AXES = ('gx_mdps', 'gy_mdps', 'gz_mdps')
 
@@ -23,7 +24,8 @@ def load_trials(folder, split):
             continue
         if meta['split'] != split:
             raise ValueError(f'Unexpected split: {path.name}')
-        if meta['sensor'] != dict(schema='IMU6_V1', sample_rate_hz=52, accel_range_g=4, gyro_range_dps=1000):
+        config=tuple(meta['sensor'].get(k) for k in ('schema','sample_rate_hz','accel_range_g','gyro_range_dps'))
+        if config not in SUPPORTED_CONFIGS:
             raise ValueError('Different IMU settings')
         raw = path.with_suffix('.csv').read_bytes()
         with path.with_suffix('.csv').open(newline='', encoding='utf-8') as handle:

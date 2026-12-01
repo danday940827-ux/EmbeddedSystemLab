@@ -5,13 +5,14 @@ import statistics
 import threading
 import time
 import uuid
+from sensor_config import DEFAULT_CONFIG, SUPPORTED_CONFIGS, accel_clip_mg
 from datetime import datetime, timezone
 from pathlib import Path
 
-LABELS = ('DON', 'KA', 'OTHER', 'IDLE')
+LABELS = ('DON', 'KA', 'OTHER', 'IDLE', 'DOWN', 'UP', 'LEFT', 'RIGHT')
 FIELDS = ('seq', 'board_ms', 'relative_ms', 'ax_mg', 'ay_mg', 'az_mg',
           'gx_mdps', 'gy_mdps', 'gz_mdps', 'host_rx_monotonic_ns')
-CONFIG = ('IMU6_V1', 52, 4, 1000)
+CONFIG = DEFAULT_CONFIG
 
 
 class Recorder:
@@ -49,7 +50,7 @@ class Recorder:
                 raise ValueError('請先完成或重試儲存上一筆')
             if label not in LABELS or split not in ('train', 'test') or not 1 <= duration <= 10:
                 raise ValueError('錄製設定無效')
-            if self.info != CONFIG or self.mode != 'DEBUG' or self.latest is None or time.monotonic() - self.latest_rx > 1:
+            if self.info not in SUPPORTED_CONFIGS or self.mode != 'DEBUG' or self.latest is None or time.monotonic() - self.latest_rx > 1:
                 raise ValueError('請先確認調校模式、六軸資料與新韌體連線')
             if self.board_status:
                 estimate = self.board_status[0] + int((time.monotonic() - self.status_rx)*1000)
@@ -61,7 +62,7 @@ class Recorder:
             self.meta = dict(schema='taiko_trial_v1', session=self.session, trial=self.number,
                              label=label, split=split, hand='right', grip=grip.strip(),
                              duration_requested_s=duration, sensor=dict(zip(
-                                 ('schema', 'sample_rate_hz', 'accel_range_g', 'gyro_range_dps'), CONFIG)),
+                                 ('schema', 'sample_rate_hz', 'accel_range_g', 'gyro_range_dps'), self.info)),
                              started_utc=datetime.now(timezone.utc).isoformat(),
                              boundary='First IMU received after begin; completion uses board sample time',
                              status_before=self.board_status, excluded=False)
@@ -121,7 +122,7 @@ class Recorder:
                         self.flags.add('sequence_gap')
                     if not 10 <= delta <= 40:
                         self.flags.add('sample_interval')
-                if max(map(abs, axes[:3])) >= 3900:
+                if max(map(abs, axes[:3])) >= accel_clip_mg(self.info):
                     self.flags.add('accel_clipping')
                 if max(map(abs, axes[3:])) >= 1120000:
                     self.flags.add('gyro_clipping')

@@ -28,6 +28,27 @@ static inline int Mode_Parse(const char *line, uint32_t *id, StreamMode *mode) {
   if (!strcmp(s,"SET_MODE,EVENT_ONLY")) { *mode=MODE_EVENT_ONLY; return 2; }
   return 0;
 }
+/* Direction signs are calibrated on the host; zero means not calibrated. */
+static inline int Direction_Parse(const char *line,uint32_t *id,int8_t *down,int8_t *left) {
+  if (strncmp(line,"CMD,",4)) return 0;
+  const char *s=line+4; uint32_t n=0;
+  if (*s<'0' || *s>'9') return 0;
+  while (*s>='0' && *s<='9') {
+    unsigned d=(unsigned)(*s++-'0'); if(n>(UINT32_MAX-d)/10U) return 0; n=n*10U+d;
+  }
+  if (*s++!=',') return 0;
+  *id=n;
+  if (!strcmp(s,"GET_DIRECTION")) return 1;
+  const int8_t signs[3]={-1,0,1};
+  for(unsigned i=0;i<3;i++) for(unsigned j=0;j<3;j++) {
+    /* Only exact supported forms, no scanf or partial application. */
+    const char *values[3]={"-1","0","1"};
+    char expected[32]="SET_DIRECTION,";
+    strcat(expected,values[i]); strcat(expected,","); strcat(expected,values[j]);
+    if (!strcmp(s,expected)) { *down=signs[i]; *left=signs[j]; return 2; }
+  }
+  return 0;
+}
 /* callback receives NULL for an oversized/non-ASCII command. Consume until LF
  * before accepting another command, including across TCP packet boundaries. */
 static inline int Mode_Feed(CommandBuffer *b, const uint8_t *data, size_t n,

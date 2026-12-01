@@ -4,6 +4,12 @@
 #include <string.h>
 #define ADDR LSM6DSL_ACC_GYRO_I2C_ADDRESS_LOW
 static GestureDetector detector;
+static int8_t down_sign,left_sign;
+void SwingStream_SetDirections(int8_t down,int8_t left) {
+  down_sign=down; left_sign=left; Gesture_Reset(&detector);
+  detector.down_sign=down; detector.left_sign=left;
+}
+void SwingStream_GetDirections(int8_t *down,int8_t *left) { *down=down_sign; *left=left_sign; }
 static uint32_t origin, index_, seq, event_id;
 static uint8_t discard;
 static int read_regs(uint8_t reg, uint8_t *data, uint16_t n) {
@@ -14,9 +20,9 @@ static int write_reg(uint8_t reg, uint8_t value) {
   return read_regs(reg,&check,1) && check==value;
 }
 int SwingStream_Init(void) {
-  /* Six axes at 52 Hz: gyro +/-1000 dps, accel +/-4 g. Gyro XYZ precedes accel XYZ. */
+  /* Six axes at 52 Hz: gyro +/-1000 dps, accel +/-8 g. Gyro XYZ precedes accel XYZ. */
   if (!write_reg(0x0D,0) || !write_reg(0x0E,0) ||
-      !write_reg(0x0A,0) || !write_reg(0x10,0x38) ||
+      !write_reg(0x0A,0) || !write_reg(0x10,0x3C) ||
       !write_reg(0x11,0x38) || !write_reg(0x06,0) ||
       !write_reg(0x07,0) || !write_reg(0x08,0x09) ||
       !write_reg(0x09,0)) return 0;
@@ -24,6 +30,7 @@ int SwingStream_Init(void) {
   if (!write_reg(0x0A,0x1E)) return 0;
   origin=HAL_GetTick(); index_=0; discard=1;
   Gesture_Reset(&detector);
+  detector.down_sign=down_sign; detector.left_sign=left_sign;
   return 1;
 }
 int SwingStream_Poll(void (*sample)(uint32_t,uint32_t,const int16_t *,const int32_t *,const GestureDecision *,uint32_t)) {
@@ -45,12 +52,12 @@ int SwingStream_Poll(void (*sample)(uint32_t,uint32_t,const int16_t *,const int3
       }
       int16_t raw=(int16_t)((uint16_t)b[0]|((uint16_t)b[1]<<8));
       if (axis<3) gyro[axis]=(int32_t)raw*35; /* +/-1000 dps: 35 mdps/LSB */
-      else xyz[axis-3]=(int16_t)(((int32_t)raw*122)/1000);
+      else xyz[axis-3]=(int16_t)(((int32_t)raw*244)/1000);
     }
     uint32_t ms=origin+(uint32_t)(((uint64_t)++index_*1000U)/52U);
     if (discard) { discard=0; continue; }
     GestureDecision decision;
-    GestureKind kind=Gesture_Update(&detector,gyro,ms,&decision);
+    GestureKind kind=Gesture_Update(&detector,xyz,gyro,ms,&decision);
     if (kind==GESTURE_DON || kind==GESTURE_KA) event_id++;
     sample(seq++,ms,xyz,gyro,&decision,event_id);
   }

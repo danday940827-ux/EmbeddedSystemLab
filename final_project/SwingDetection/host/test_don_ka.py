@@ -12,6 +12,7 @@ class DonKaTests(unittest.TestCase):
         self.assertEqual(parse_message(b'EVENT,1,1200,DON'), ('don', (1, 1200)))
         self.assertEqual(parse_message(b'EVENT,2,2000,KA'), ('ka', (2, 2000)))
         self.assertEqual(parse_message(b'CLASSIFIER,TAIKO_GYRO_V1'), ('classifier_info', 'TAIKO_GYRO_V1'))
+        self.assertEqual(parse_message(b'CLASSIFIER,TAIKO_OR_V2'), ('classifier_info', 'TAIKO_OR_V2'))
         self.assertEqual(parse_message(b'COUNTS,3000,5,6,7'), ('gesture_counts', (3000, 5, 6, 7)))
         for bad in (b'EVENT,1,2,UNKNOWN', b'EVENT,-1,2,DON', b'COUNTS,1,2,-3,4',
                     b'COUNTS,1,2,3', b'CLASSIFIER,UNKNOWN'):
@@ -39,6 +40,9 @@ class DonKaTests(unittest.TestCase):
             self.assertIn('KA 6', app.board_text.get())
             self.assertIn('未確定候選 7', app.board_text.get())
             self.assertIn('已啟用', app.detector_text.get())
+            app.events.put(('classifier_info', 'TAIKO_OR_V2'))
+            app.tick()
+            self.assertIn('OR', app.detector_text.get())
             app.clear()
             self.assertEqual((app.don_count, app.ka_count), (1, 1))
             app.events.put(('don', (1, 1000)))

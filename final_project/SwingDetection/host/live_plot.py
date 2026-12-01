@@ -3,6 +3,8 @@ from collections import deque
 from pathlib import Path
 from recording import Recorder
 from recording_panel import RecordingPanel
+from direction_calibration import DirectionCalibration
+from direction_profile import load_profile, save_profile
 import queue
 import select
 import socket
@@ -69,13 +71,15 @@ class Receiver(threading.Thread):
         self.command_id = 0
 
     def send_command(self, verb, mode=None):
-        if verb not in ('GET_MODE', 'SET_MODE') or (verb == 'SET_MODE' and mode not in ('DEBUG', 'EVENT_ONLY')):
+        if verb not in ('GET_MODE', 'SET_MODE', 'GET_DIRECTION', 'SET_DIRECTION') or (verb == 'SET_MODE' and mode not in ('DEBUG', 'EVENT_ONLY')) or (verb == 'SET_DIRECTION' and (not isinstance(mode, tuple) or len(mode)!=2 or any(type(v) is not int or v not in (-1,0,1) for v in mode))):
             raise ValueError('Invalid mode command')
         with self.command_lock:
             if not self.active or self.stop_event.is_set():
                 return None
             self.command_id = self.command_id % 0xFFFFFFFF + 1
             suffix = f',{mode}' if verb == 'SET_MODE' else ''
+            if verb == 'SET_DIRECTION':
+                suffix = f',{mode[0]},{mode[1]}'
             data = f'CMD,{self.command_id},{verb}{suffix}\n'.encode('ascii')
             try:
                 self.commands.put_nowait((self.generation, data))
@@ -165,7 +169,7 @@ class Receiver(threading.Thread):
 
 
 class App:
-    def __init__(self, root):
+    def __init__(self, root, direction_profile_path=None):
         self.root = root
         root.title('SwingDetection | 六軸監看與 DON / KA 資料收集')
         root.geometry('1150x900')
@@ -189,6 +193,19 @@ class App:
         self.marker_artists = []
         self.current_mode = None
         self.pending_mode = None
+        self.detector_version = None
+        self.directions = (0, 0)
+        self.direction_known = False
+        self.pending_direction = None
+        self.direction_calibration = DirectionCalibration()
+        self.direction_profile_path = Path(direction_profile_path) if direction_profile_path else Path(__file__).resolve().parent/'direction_settings.json'
+        self.saved_directions = None
+        self.restore_attempted = False
+        self.restoring_direction = False
+        try:
+            self.saved_directions = load_profile(self.direction_profile_path)
+        except (ValueError, OSError) as exc:
+            self.direction_calibration.message = '已存方向無法讀取，請重校：' + str(exc)
         self.board_ms = 0
         self.board_total = 0
         outer = ttk.Frame(root, padding=16)
@@ -227,8 +244,20 @@ class App:
         ttk.Label(mode_controls, textvariable=self.mode_text).pack(side='left', padx=10)
         self.board_text = tk.StringVar(value='等待板端狀態')
         ttk.Label(outer, textvariable=self.board_text, wraplength=1050).pack(anchor='w')
+        self.diagnostics_text = tk.StringVar(value='量程診斷：等待新版韌體回報')
+        ttk.Label(outer, textvariable=self.diagnostics_text, wraplength=1050, foreground='#9a3412').pack(anchor='w')
         self.detector_text = tk.StringVar(value='等待確認咚／咖辨識韌體')
         ttk.Label(outer, textvariable=self.detector_text).pack(anchor='w')
+        direction_controls = ttk.Frame(outer)
+        direction_controls.pack(fill='x', pady=4)
+        self.down_button = ttk.Button(direction_controls, text='校正下揮 DON', command=lambda: self.start_direction('DON'), state='disabled')
+        self.down_button.pack(side='left')
+        self.left_button = ttk.Button(direction_controls, text='校正左揮 KA', command=lambda: self.start_direction('KA'), state='disabled')
+        self.left_button.pack(side='left', padx=6)
+        self.direction_cancel = ttk.Button(direction_controls, text='取消校正', command=self.cancel_direction)
+        self.direction_cancel.pack(side='left')
+        self.direction_text = tk.StringVar(value='方向尚未確認；V3 韌體啟動後需校正下揮與左揮')
+        ttk.Label(outer, textvariable=self.direction_text, wraplength=1050, foreground='#2563eb', font=('Microsoft JhengHei', 12, 'bold')).pack(anchor='w')
         self.values = []
         cards = ttk.Frame(outer)
         cards.pack(fill='x')
@@ -269,6 +298,77 @@ class App:
         root.protocol('WM_DELETE_WINDOW', self.close)
         self.timer = root.after(100, self.tick)
 
+    def cancel_direction(self):
+        if self.pending_direction is not None:
+            self.direction_calibration.message = '套用結果待確認；不可將取消視為回復板端設定。'
+        else:
+            self.direction_calibration.cancel()
+
+    def query_direction(self):
+        if self.worker and self.connected and self.pending_direction is None:
+            ident = self.worker.send_command('GET_DIRECTION')
+            if ident is not None:
+                self.pending_direction = (ident, None, time.monotonic())
+
+    def persist_direction(self):
+        try:
+            save_profile(self.direction_profile_path, self.directions)
+        except (ValueError, OSError) as exc:
+            return '板端設定已生效，但電腦保存失敗：' + str(exc)
+        self.saved_directions = self.directions
+        return '已保存於電腦；同握法重啟可自動還原，換握法請重校。'
+
+    def maybe_restore_direction(self):
+        if (self.direction_known and self.directions == (0,0) and self.saved_directions and
+                any(self.saved_directions) and not self.restore_attempted and not self.pending_direction and
+                self.detector_version in ('TAIKO_DIRECTION_V3','TAIKO_DIRECTION_V4') and self.worker):
+            self.restore_attempted = True
+            ident = self.worker.send_command('SET_DIRECTION', self.saved_directions)
+            if ident is not None:
+                self.restoring_direction = True
+                self.pending_direction = (ident, self.saved_directions, time.monotonic())
+                self.direction_calibration.message = '板端尚未校正，正在還原電腦已存方向…'
+
+    def start_direction(self, label):
+        collecting = self.collection_panel is not None and self.collection_panel.busy
+        if not self.connected or self.current_mode != 'DEBUG' or self.pending_mode or self.pending_direction or collecting or self.direction_calibration.busy:
+            return
+        if self.detector_version not in ('TAIKO_DIRECTION_V3','TAIKO_DIRECTION_V4') or not self.direction_known:
+            self.direction_calibration.message = '尚未確認方向韌體與設定，請等待查詢或重新連線。'
+            return
+        if not self.recorder.snapshot()['fresh']:
+            self.direction_calibration.message = '請先確認六軸曲線持續更新。'
+            return
+        self.direction_calibration.start(label)
+        self.direction_calibration.tick()
+        self.update_mode_buttons()
+
+    def update_direction(self):
+        cal = self.direction_calibration
+        if cal.busy and (not self.connected or self.current_mode != 'DEBUG'):
+            cal.cancel('連線或模式已改變，校正取消；請重新查詢設定。')
+        cal.tick()
+        if cal.result is not None and self.pending_direction is None:
+            label, sign = cal.result
+            requested = (sign, self.directions[1]) if label == 'DON' else (self.directions[0], sign)
+            ident = self.worker.send_command('SET_DIRECTION', requested) if self.worker else None
+            if ident is None:
+                cal.cancel('方向設定未送出，請確認連線後重試。')
+            else:
+                self.pending_direction = (ident, requested, time.monotonic())
+                cal.result = None
+        if self.pending_direction and time.monotonic()-self.pending_direction[2] > 5:
+            self.pending_direction = None
+            self.direction_known = False
+            cal.cancel('板端確認逾時，結果未知；請重新連線查詢後再校正。')
+        state = '下揮' + ('已校正' if self.directions[0] else '未校正') + '／左揮' + ('已校正' if self.directions[1] else '未校正')
+        self.direction_text.set('方向：' + (state if self.direction_known else '等待確認') + ' · ' + cal.message)
+        collecting = self.collection_panel is not None and self.collection_panel.busy
+        allowed = self.connected and self.current_mode == 'DEBUG' and self.detector_version in ('TAIKO_DIRECTION_V3','TAIKO_DIRECTION_V4') and self.direction_known and not self.pending_direction and not self.pending_mode and not collecting and not cal.busy
+        self.down_button.config(state='normal' if allowed else 'disabled')
+        self.left_button.config(state='normal' if allowed else 'disabled')
+        self.update_mode_buttons()
+
     def render_board_counts(self):
         data_drop, event_drop, gaps = self.board_drops
         if self.board_counts is None:
@@ -285,12 +385,14 @@ class App:
             self.collection_panel.window.lift()
 
     def update_mode_buttons(self):
-        collecting = self.collection_panel is not None and self.collection_panel.busy
+        collecting = (self.collection_panel is not None and self.collection_panel.busy) or self.direction_calibration.busy or self.pending_direction is not None
         state = 'normal' if self.connected and self.pending_mode is None and not collecting else 'disabled'
         self.mode_button.config(state=state)
         self.query_button.config(state=state)
 
     def request_mode(self, mode=None):
+        if self.direction_calibration.busy or self.pending_direction:
+            return
         if self.collection_panel is not None and self.collection_panel.busy:
             return
         if not self.connected or not self.worker or self.pending_mode is not None:
@@ -380,9 +482,11 @@ class App:
                 kind, value = self.events.get_nowait()
             except queue.Empty:
                 break
-            if kind in ('sample', 'imu', 'sensor_info', 'swing', 'don', 'ka', 'classifier_info', 'gesture_counts', 'board_status', 'mode_ack', 'command_error'):
+            if kind in ('sample', 'imu', 'sensor_info', 'swing', 'don', 'ka', 'classifier_info', 'gesture_counts', 'direction_status', 'direction_ack', 'diagnostics', 'board_status', 'mode_ack', 'command_error'):
                 self.last_rx = time.monotonic()
             if kind in ('sample', 'imu'):
+                if kind == 'imu':
+                    self.direction_calibration.ingest(value)
                 if self.samples.previous and value[1] < self.samples.previous[1]:
                     self.motion_markers.clear()
                     self.motion_seen.clear()
@@ -399,7 +503,9 @@ class App:
                 self.details.set(f'本段筆數 {self.samples.count}  |  序號 {value[0]}  |  板端 {value[1] / 1000:.3f} 秒  |  序號不連續 {self.samples.gaps} 次  |  格式錯誤 {self.invalid} 筆')
                 self.dirty = True
             elif kind == 'sensor_info':
-                self.board_text.set('六軸 IMU 已就緒 · 52 Hz · 加速度 ±4 g · 陀螺儀 ±1000 dps')
+                self.board_text.set(f'六軸 IMU 已就緒 · {value[1]} Hz · 加速度 ±{value[2]} g · 陀螺儀 ±{value[3]} dps')
+                self.ax.set_ylim(-value[2]*1100, value[2]*1100)
+                self.direction_calibration.config = value
             elif kind in ('swing', 'don', 'ka'):
                 # Same event may be retried after an uncertain TCP send.
                 key = (kind, *value)
@@ -420,7 +526,37 @@ class App:
                     if self.motion_log.size() > 100:
                         self.motion_log.delete(100, 'end')
             elif kind == 'classifier_info':
-                self.detector_text.set('板端咚／咖辨識已啟用 · 右手固定握法：板面朝上、USB 向左')
+                self.detector_version = value
+                if value in ('TAIKO_DIRECTION_V3','TAIKO_DIRECTION_V4'):
+                    self.detector_text.set('板端方向限制 ' + ('V4（±8 g）' if value.endswith('V4') else 'V3（±4 g）') + '：DON 下揮／KA 左揮 · 可沿用已存校正')
+                    self.query_direction()
+                else:
+                    self.detector_text.set('板端咚／咖辨識已啟用 · ' + ('加速度 OR 角速度入口' if value == 'TAIKO_OR_V2' else '角速度入口 V1') + ' · 右手：板面朝上、USB 向左')
+            elif kind == 'direction_ack':
+                ident, down, left = value
+                if self.pending_direction and ident == self.pending_direction[0]:
+                    requested = self.pending_direction[1]
+                    self.pending_direction = None
+                    self.directions = (down, left)
+                    self.direction_known = True
+                    if requested is not None and self.directions != requested:
+                        self.direction_calibration.cancel('板端回覆方向與要求不同，未保存；請重新查詢。')
+                    elif self.directions != (0,0):
+                        result = self.persist_direction()
+                        prefix = '上次校正已還原並獲板端確認。' if self.restoring_direction else '已讀取板端校正。' if requested is None else '板端已確認校正。'
+                        self.direction_calibration.cancel(prefix + result)
+                    self.restoring_direction = False
+                    self.maybe_restore_direction()
+            elif kind == 'direction_status':
+                if self.pending_direction is None:
+                    self.directions = value
+                    self.direction_known = True
+                    self.maybe_restore_direction()
+            elif kind == 'diagnostics':
+                ms, acc, gyro, cancelled, last_ms, reason = value
+                names = ('無', '加速度接近上限', '角速度接近上限', '兩者接近上限')
+                latest = f'最近 {last_ms/1000:.3f} 秒 · {names[reason]}' if reason else '尚無量程取消'
+                self.diagnostics_text.set(f'量程：加速度 {acc} 筆／角速度 {gyro} 筆超限 | 已取消候選 {cancelled} 次 | {latest}')
             elif kind == 'gesture_counts':
                 self.board_counts = value[1:]
                 self.render_board_counts()
@@ -430,6 +566,9 @@ class App:
                     self.pending_mode = None
                     self.confirm_mode(mode)
             elif kind == 'command_error':
+                if self.pending_direction and value[0] == self.pending_direction[0]:
+                    self.pending_direction = None
+                    self.direction_calibration.cancel('板端拒絕方向設定，請確認已燒錄 V3。')
                 if self.pending_mode and value[0] == self.pending_mode[0]:
                     self.pending_mode = None
                     self.mode_text.set('板端拒絕指令；可查詢模式後重試')
@@ -453,6 +592,13 @@ class App:
                 self.clear()
                 self.connected = True
                 self.connected_at = time.monotonic()
+                self.detector_version = None
+                self.restore_attempted = False
+                self.restoring_direction = False
+                self.diagnostics_text.set("量程診斷：等待新版韌體回報")
+                self.pending_direction = None
+                self.direction_known = False
+                self.direction_calibration.cancel('等待方向設定查詢。')
                 self.current_mode = None
                 self.board_counts = None
                 self.detector_text.set('等待確認咚／咖辨識韌體；若只顯示舊版 SWING，請重新燒錄')
@@ -470,6 +616,9 @@ class App:
                 self.mode_text.set('板端模式：已斷線，等待重連查詢')
                 self.detector_text.set('板端已斷線，等待確認咚／咖辨識韌體')
                 self.update_mode_buttons()
+                self.pending_direction = None
+                self.direction_known = False
+                self.direction_calibration.cancel('已斷線，校正取消。')
                 self.status.set('板子已斷線，等待重新連線；曲線保留最後讀值。')
             elif kind == 'invalid':
                 self.invalid += 1
@@ -477,6 +626,7 @@ class App:
                 self.status.set(f'無法接收：{value}。請確認舊接收程式已關閉、位址與 Port 正確。')
             elif kind == 'notice':
                 self.status.set(f'連線訊息：{value}')
+        self.update_direction()
         if self.pending_mode and time.monotonic() - self.pending_mode[2] > 5:
             self.pending_mode = None
             self.mode_text.set('確認逾時：結果未知，請查詢模式；舊韌體需重新燒錄')
@@ -520,6 +670,7 @@ class App:
         self.timer = self.root.after(100, self.tick)
 
     def close(self):
+        self.direction_calibration.cancel()
         if self.collection_panel:
             self.collection_panel.close()
             if self.collection_panel is not None:

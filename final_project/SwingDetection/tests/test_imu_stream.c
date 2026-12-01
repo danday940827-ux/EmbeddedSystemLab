@@ -4,7 +4,7 @@
 #include "swing_stream.h"
 static uint8_t regs[256], overrun, pattern;
 static uint32_t tick;
-static int16_t fifo[600];
+static int16_t fifo[1200];
 static unsigned words, pos, calls, dons, kas;
 uint32_t HAL_GetTick(void) { return tick; }
 void HAL_Delay(uint32_t ms) { tick+=ms; }
@@ -31,29 +31,30 @@ static void sample(uint32_t seq,uint32_t ms,const int16_t *acc,const int32_t *gy
   }
   if (decision->kind==GESTURE_DON) { dons++; assert(id==1); }
   if (decision->kind==GESTURE_KA) { kas++; assert(id==2); }
-  assert(acc[0]==1000 && acc[1]==-1000 && acc[2]==0);
+  if(calls==0) assert(acc[0]==1000 && acc[1]==-1000 && acc[2]==0);
   calls++;
 }
 static void frames(int16_t gy,int16_t gz,unsigned n) {
   while (n--) {
-    const int16_t v[6]={0,gy,gz,8197,-8197,0};
+    const int16_t v[6]={0,gy,gz,4099,gz ? 2050 : -4099,gy ? 6150 : 0};
     memcpy(fifo+words,v,sizeof(v)); words+=6;
   }
 }
 int main(void) {
+  SwingStream_SetDirections(1,1);
   assert(SwingStream_Init());
-  assert(regs[0x10]==0x38 && regs[0x11]==0x38 && regs[0x08]==9 && regs[0x0A]==0x1E);
-  const int16_t pair[6]={100,-200,300,8197,-8197,0};
+  assert(regs[0x10]==0x3C && regs[0x11]==0x38 && regs[0x08]==9 && regs[0x0A]==0x1E);
+  const int16_t pair[6]={100,-200,300,4099,-4099,0};
   memcpy(fifo,pair,sizeof(pair)); memcpy(fifo+6,pair,sizeof(pair)); words=12;
   assert(SwingStream_Poll(sample)==2 && calls==1); /* first pair discarded */
   assert(SwingStream_Poll(sample)==0);
   words=pos=0;
-  frames(0,0,12); frames(5000,0,12); frames(0,0,20);
-  frames(0,5000,16); frames(0,0,20);
-  assert(SwingStream_Poll(sample)==80 && dons==1 && kas==1 && calls==81);
+  frames(0,0,12); frames(5000,0,12); frames(0,0,45);
+  frames(0,5000,16); frames(0,0,40);
+  assert(SwingStream_Poll(sample)==125 && dons==1 && kas==1 && calls==126);
   overrun=0x40;
-  assert(SwingStream_Poll(sample)==-2 && calls==81);
+  assert(SwingStream_Poll(sample)==-2 && calls==126);
   words=6; pos=0; pattern=3;
-  assert(SwingStream_Poll(sample)==-2 && calls==81);
+  assert(SwingStream_Poll(sample)==-2 && calls==126);
   puts("IMU stream: units, ordering, DON/KA callbacks and IDs, startup discard, overflow/alignment reset passed");
 }

@@ -13,6 +13,12 @@ static int handle(const char *line) {
 }
 static int fail_send(const char *line) { (void)line; return 0; }
 int main(void) {
+  int8_t down=0,left=0; uint32_t direction_id=0;
+  assert(Direction_Parse("CMD,99,SET_DIRECTION,-1,1",&direction_id,&down,&left)==2);
+  assert(direction_id==99 && down==-1 && left==1);
+  assert(Direction_Parse("CMD,100,GET_DIRECTION",&direction_id,&down,&left)==1);
+  assert(Direction_Parse("CMD,100,SET_DIRECTION,2,1",&direction_id,&down,&left)==0);
+  assert(Direction_Parse("CMD,100,SET_DIRECTION,-1,1,EXTRA",&direction_id,&down,&left)==0);
   CommandBuffer b={0};
   const char *a="CMD,1,SET_MODE,EVENT_";
   assert(Mode_Feed(&b,(const uint8_t *)a,strlen(a),handle));
