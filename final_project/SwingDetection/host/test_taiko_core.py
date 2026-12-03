@@ -214,25 +214,40 @@ class AlignmentTests(unittest.TestCase):
 
 
 class CalibrationTests(unittest.TestCase):
-    def test_hits_land_on_their_beat_and_medians_need_six(self):
+    def test_a_source_takes_one_hit_per_click_and_is_done_at_eight_with_the_trimmed_mean(self):
         cal = Calibration()
-        beats = cal.beats_ms
-        self.assertEqual(beats[0], 4 * CAL_BEAT_MS)
-        self.assertEqual(len(beats), 8)
-        self.assertIsNone(cal.add({KEY: 0}, 0))  # count-in
-        self.assertIsNone(cal.add({KEY: beats[-1] + 400}, beats[-1] + 400))  # after the last beat
-        for i, beat in enumerate(beats[:6]):
-            self.assertEqual(cal.add({KEY: beat + 10 + i}, beat + 10 + i), i)
-        self.assertIsNone(cal.add({KEY: beats[0]}, beats[0]))  # the beat already has a key hit
-        self.assertEqual(cal.medians(), {KEY: 12.5})
+        click = [k * CAL_BEAT_MS for k in range(20)]
+        self.assertIsNone(cal.add({KEY: -400}, -400))  # before the first click
+        offsets = [18, 20, 22, 19, 21, 200, 20, 16]  # without 200 and 16: mean 20; the plain mean is 42
+        for k, offset in zip(range(3, 10), offsets):
+            self.assertEqual(cal.add({KEY: click[k] + offset}, click[k] + offset - 7), k)
+        self.assertIsNone(cal.add({KEY: click[3] + 40}, click[3] + 40))  # click 3 already has a key hit
+        self.assertEqual((cal.count(KEY), cal.done(KEY), cal.dropped(KEY), cal.trimmed_mean(KEY)), (7, False, set(), None))
+        self.assertEqual(cal.add({KEY: click[12] + 16}, click[12] + 16), 12)
+        self.assertEqual((cal.done(KEY), cal.dropped(KEY), cal.trimmed_mean(KEY)), (True, {5, 7}, 20))
+        self.assertIsNone(cal.add({KEY: click[13]}, click[13]))  # done: no more hits
+        self.assertEqual(cal.hits(KEY), offsets)
 
-        # RECEIVE arrives 330 ms late, past half a beat; the corrected time still finds the right beat.
-        for i, beat in enumerate(beats[:5]):
-            self.assertEqual(cal.add({Align.RECEIVE: beat + 330, Align.BOARD_CLOCK: beat + 6}, beat + 6), i)
-        cal.add({Align.RECEIVE: beats[5] + 320, Align.BOARD_CLOCK: None}, beats[5] + 320 - 230)
-        self.assertIsNone(cal.add({Align.RECEIVE: beats[5] + 300, Align.BOARD_CLOCK: beats[5]}, beats[5]))
-        self.assertEqual(cal.hits(Align.RECEIVE), [330] * 5 + [320])
-        self.assertEqual(cal.medians(), {KEY: 12.5, Align.RECEIVE: 330})
+    def test_equal_hits_still_drop_two(self):
+        cal = Calibration()
+        for k in range(8):
+            cal.add({KEY: k * CAL_BEAT_MS + 5}, k * CAL_BEAT_MS)
+        self.assertEqual((cal.dropped(KEY), cal.trimmed_mean(KEY)), ({0, 7}, 5))
+
+    def test_the_board_lands_late_swings_on_their_click_and_needs_each_alignment_measured(self):
+        cal = Calibration()
+        click = [k * CAL_BEAT_MS for k in range(20)]
+        # RECEIVE arrives 330 ms late, past half a beat; the corrected time still finds its own click.
+        for k in range(7):
+            self.assertEqual(cal.add({Align.RECEIVE: click[k] + 330, Align.BOARD_CLOCK: click[k] + 6}, click[k] + 6), k)
+        self.assertIsNone(cal.add({Align.RECEIVE: click[6] + 300, Align.BOARD_CLOCK: click[6]}, click[6]))
+        self.assertEqual(cal.add({KEY: click[6]}, click[6]), 6)  # the keyboard is its own source
+        self.assertEqual(cal.add({Align.RECEIVE: click[9] + 320, Align.BOARD_CLOCK: None}, click[9] + 90), 9)
+        self.assertTrue(cal.done(Align.RECEIVE))
+        self.assertEqual(cal.hits(Align.RECEIVE), [330] * 7 + [320])
+        self.assertEqual(cal.trimmed_mean(Align.RECEIVE), 330)
+        self.assertIsNone(cal.trimmed_mean(Align.BOARD_CLOCK))  # one swing came before the clock sync
+        self.assertFalse(cal.done(KEY))
 
 
 if __name__ == '__main__':

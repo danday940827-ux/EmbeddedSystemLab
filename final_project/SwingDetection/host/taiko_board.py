@@ -68,22 +68,21 @@ class BoardLink:
             if hit is not None:
                 hits.append(hit)
         if self.pending_direction and host_ms() - self.pending_direction[2] > REPLY_TIMEOUT_MS:
-            self._direction_failed(f'板子 {REPLY_TIMEOUT_MS // 1000} 秒未回覆')
+            self._direction_failed(f'板子 {REPLY_TIMEOUT_MS // 1000} 秒沒回應')
         return hits
 
     @property
     def warning(self) -> str:
-        warnings = []
-        if self.connected and self.mode not in (None, 'EVENT_ONLY'):
-            warnings.append(f'板子不在事件模式（{self.mode}）')
+        """What went wrong with the board's direction calibration, for the status line. The board's mode is
+        shown there on its own."""
         if self.restore_error:
-            warnings.append('方向還原失敗：' + self.restore_error)
-        elif self.profile_error:
-            warnings.append('方向設定檔無法讀取：' + self.profile_error)
-        elif (self.connected and self.classifier in DIRECTION_CLASSIFIERS and self.directions == (0, 0)
-              and not self.pending_direction and not (self.saved_directions and any(self.saved_directions))):
-            warnings.append('板子方向未校正，沒有可還原的設定；請先用調校 GUI 校正')
-        return '　'.join(warnings)
+            return '板子沒有還原方向校正：' + self.restore_error
+        if self.profile_error:
+            return '遊戲無法還原方向：' + self.profile_error
+        if (self.connected and self.classifier in DIRECTION_CLASSIFIERS and self.directions == (0, 0)
+                and not self.pending_direction and not (self.saved_directions and any(self.saved_directions))):
+            return '板子沒做方向校正，也沒有存檔可還原，請用調校 GUI 校正'
+        return ''
 
     def _handle(self, kind, value, stamp) -> BoardHit | None:
         match kind:
@@ -123,14 +122,14 @@ class BoardLink:
                     requested = self.pending_direction[1]
                     self.pending_direction = None
                     if requested is not None and tuple(signs) != requested:
-                        self.restore_error = f'板子回報 {signs[0]},{signs[1]}，不是已存的 {requested[0]},{requested[1]}'
+                        self.restore_error = f'板子回報 {signs[0]},{signs[1]}，跟存檔的 {requested[0]},{requested[1]} 不同'
                     self._directions_known(tuple(signs))
             case 'direction_status':
                 if self.pending_direction is None:
                     self._directions_known(value)
             case 'command_error':
                 if self.pending_direction and value[0] == self.pending_direction[0]:
-                    self._direction_failed('板子拒絕方向指令')
+                    self._direction_failed('板子拒絕了遊戲送的方向設定')
             case 'don' | 'ka':
                 event_id, peak_ms = value
                 key = (kind, event_id, peak_ms)
@@ -154,7 +153,7 @@ class BoardLink:
         if ident is not None:
             self.pending_direction = (ident, requested, host_ms())
         elif requested is not None:
-            self.restore_error = '指令未送出'
+            self.restore_error = '連線中斷，遊戲沒送出方向設定'
 
     def _direction_failed(self, reason):
         if self.pending_direction[1] is not None:

@@ -1,4 +1,5 @@
 """Taiko game screen: pygame scenes, drawing, keyboard and board input, audio playback."""
+import bisect
 import csv
 import dataclasses
 import functools
@@ -14,8 +15,8 @@ import pygame
 
 import taiko_sound
 from taiko_board import BoardLink
-from taiko_core import (CAL_BEAT_MS, CAL_BEATS, CAL_BPM, CAL_COUNT_IN, CAL_MIN_HITS, KEY, WINDOW_MS, Align, Calibration,
-                        Chart, Grade, Hit, Judge, Kind, board_song_ms, chart_warnings, nearest_dt, parse_tja, pick)
+from taiko_core import (BOARD_MIN_GAP_MS, CAL_BEAT_MS, CAL_BPM, CAL_HITS, KEY, Align, Calibration, Chart, Grade, Hit,
+                        Judge, Kind, board_song_ms, chart_warnings, nearest_dt, parse_tja, pick)
 
 HERE = Path(__file__).resolve().parent
 CHARTS = HERE / 'charts'
@@ -31,7 +32,9 @@ NOTE_R = 32
 PX_PER_MS = 0.45
 LEAD_IN_MS = 2000
 FLASH_MS, BURST_MS, POPUP_MS = 160, 220, 450
+DRUM_R = 60
 STATUS_H = 30
+DETAIL_X = 632  # the select screen's right column
 
 KEYS = {pygame.K_f: Kind.DON, pygame.K_j: Kind.DON, pygame.K_d: Kind.KA, pygame.K_k: Kind.KA}
 
@@ -49,7 +52,9 @@ ERROR = (235, 95, 95)
 NOTE_COLOR = {Kind.DON: (235, 70, 45), Kind.KA: (70, 175, 220)}
 GRADE_COLOR = {Grade.GOOD: (255, 205, 60), Grade.OK: WHITE, Grade.BAD: (130, 150, 185)}
 
-COLUMN_NAMES = {KEY: '鍵盤', Align.RECEIVE: 'RECEIVE', Align.BOARD_CLOCK: 'BOARD_CLOCK'}  # calibrated offsets
+ALIGN_NAMES = {Align.RECEIVE: '收到時間', Align.BOARD_CLOCK: '板子時間'}  # what the player reads for each method
+ALIGN_CHOICES = {Align.RECEIVE: '用電腦收到訊息的時間', Align.BOARD_CLOCK: '用板子記錄的揮擊時間（較準）'}
+COLUMN_NAMES = {KEY: '鍵盤', **ALIGN_NAMES}  # calibrated offsets
 
 FONT_FILES = (
     'C:/Windows/Fonts/msjh.ttc',
@@ -64,7 +69,7 @@ FONT_NAMES = ('microsoftjhenghei', 'pingfangtc', 'heititc', 'notosanscjktc', 'no
 
 @dataclass(frozen=True)
 class Config:
-    audio_offset_ms: float = 0.0
+    visual_offset_ms: float = 0.0  # notes, bar lines and ripples are drawn this much later; never moves judging
     key_offset_ms: float = 0.0
     board_offset_ms: dict[Align, float] = field(default_factory=lambda: {Align.RECEIVE: 230.0, Align.BOARD_CLOCK: 0.0})
     align: Align = Align.BOARD_CLOCK
@@ -74,10 +79,10 @@ class Config:
     def offset_ms(self, column) -> float:
         return self.key_offset_ms if column == KEY else self.board_offset_ms[column]
 
-    def calibrated(self, medians) -> 'Config':
+    def calibrated(self, offsets) -> 'Config':
         """Calibrated offsets replace the current ones, column by column."""
         def value(column):
-            return round(medians[column], 1) if column in medians else self.offset_ms(column)
+            return round(offsets[column], 1) if column in offsets else self.offset_ms(column)
         return dataclasses.replace(self, key_offset_ms=value(KEY), board_offset_ms={a: value(a) for a in Align})
 
 
@@ -89,7 +94,7 @@ def _port(value) -> int:
 
 
 CONFIG_KEYS = {
-    'audio_offset_ms': float,
+    'visual_offset_ms': float,
     'key_offset_ms': float,
     'board_offset_ms': lambda v: {a: float(v.get(a.value, Config().board_offset_ms[a])) for a in Align},
     'align': Align,
@@ -124,7 +129,7 @@ def load_config(path: Path) -> Config:
 
 def config_json(config: Config) -> dict:
     return {
-        'audio_offset_ms': config.audio_offset_ms,
+        'visual_offset_ms': config.visual_offset_ms,
         'key_offset_ms': config.key_offset_ms,
         'board_offset_ms': {a.value: ms for a, ms in config.board_offset_ms.items()},
         'align': config.align.value,
@@ -250,24 +255,24 @@ class Game:
 
 
 class SongClock:
-    """Song time from a host clock in seconds: 0 when the track starts playing, minus audio_offset_ms."""
+    """Song time from a host clock in seconds: 0 when the track starts playing."""
 
-    def __init__(self, audio_offset_ms: float, clock=time.perf_counter):
+    def __init__(self, clock=time.perf_counter, loops: int = 0):
         self.clock = clock
-        self.audio_offset_ms = audio_offset_ms
+        self.loops = loops
         self.start_s = clock() + LEAD_IN_MS / 1000
         self.playing = False
 
     def tick(self):
         if not self.playing and self.clock() >= self.start_s:
-            pygame.mixer.music.play()
+            pygame.mixer.music.play(self.loops)
             self.start_s = self.clock()
             self.playing = True
 
     @property
     def origin_ms(self) -> float:
         """Host ms of song time 0."""
-        return self.start_s * 1000 + self.audio_offset_ms
+        return self.start_s * 1000
 
     def now_ms(self) -> float:
         return self.clock() * 1000 - self.origin_ms
@@ -307,7 +312,19 @@ class BoardLog:
             self._file.close()
 
 
+def draw_drum(surface, center, flash, now_ms):
+    """The drum, its rim lit by a KA and its face by a DON flashed in the last FLASH_MS."""
+    don = fade(now_ms - flash[Kind.DON], FLASH_MS)
+    ka = fade(now_ms - flash[Kind.KA], FLASH_MS)
+    pygame.draw.circle(surface, OUTLINE, center, DRUM_R)
+    pygame.draw.circle(surface, mix((150, 98, 60), (120, 215, 255), ka), center, DRUM_R - 3)
+    pygame.draw.circle(surface, OUTLINE, center, 44)
+    pygame.draw.circle(surface, mix((232, 218, 190), (255, 90, 50), don), center, 42)
+
+
 class PlaySession:
+    hint = 'F J 咚　D K 咖　Esc 返回選曲'
+
     def __init__(self, chart: Chart):
         self.chart = chart
         self.judge = Judge(chart)
@@ -338,17 +355,24 @@ class PlaySession:
         if self.judge.expire(now_ms, grace_ms):
             self.popup = (now_ms, Grade.BAD)
 
-    def draw(self, surface: pygame.Surface, now_ms: float):
-        chart, judge = self.chart, self.judge
+    def hud(self) -> tuple[str, int, list[tuple[str, tuple[int, int, int]]]]:
+        """The score text, the combo and the stats line under the progress bar."""
+        judge = self.judge
+        return str(judge.score), judge.combo, [(f'{g.value} {judge.counts[g]}', GRADE_COLOR[g]) for g in Grade]
+
+    def draw(self, surface: pygame.Surface, now_ms: float, visual_offset_ms: float):
+        chart = self.chart
+        score, combo, stats = self.hud()
+        seen_ms = now_ms - visual_offset_ms  # the song time notes, bar lines and the lead-in are drawn at
         surface.fill(BG)
         draw_text(surface, chart.title, 32, WHITE, (24, 18))
-        draw_text(surface, str(judge.score), 48, WHITE, (W - 24, 12), 'topright')
+        draw_text(surface, score, 48, WHITE, (W - 24, 12), 'topright')
 
         pygame.draw.rect(surface, LANE_BG, (PANEL_W, LANE_TOP, W - PANEL_W, LANE_H))
         for y in (LANE_TOP, LANE_TOP + LANE_H - 1):
             pygame.draw.line(surface, LANE_EDGE, (PANEL_W, y), (W, y), 2)
         for t in chart.measure_ms:
-            x = round(JUDGE_X + (t - now_ms) * PX_PER_MS)
+            x = round(JUDGE_X + (t - seen_ms) * PX_PER_MS)
             if PANEL_W < x < W:
                 pygame.draw.line(surface, MEASURE, (x, LANE_TOP + 6), (x, LANE_TOP + LANE_H - 7))
 
@@ -362,18 +386,19 @@ class PlaySession:
 
         for i in reversed(range(len(chart.notes))):
             note = chart.notes[i]
-            x = JUDGE_X + (note.t_ms - now_ms) * PX_PER_MS
+            x = JUDGE_X + (note.t_ms - seen_ms) * PX_PER_MS
             if i not in self.vanished and -2 * NOTE_R < x < W + 2 * NOTE_R:
                 draw_note(surface, note.kind, (round(x), LANE_Y))
 
-        self.draw_drum(surface, now_ms)
+        pygame.draw.rect(surface, PANEL, (0, LANE_TOP, PANEL_W, LANE_H))
+        draw_drum(surface, (PANEL_W // 2, LANE_Y), self.flash, now_ms)
 
         popup_t, popup_grade = self.popup
         if k := fade(now_ms - popup_t, POPUP_MS):
             draw_text(surface, popup_grade.value, 44, GRADE_COLOR[popup_grade],
                       (JUDGE_X, round(LANE_TOP + 14 - 34 * (1 - k))), 'midbottom', round(255 * min(1, 2 * k)))
-        if judge.combo >= 3:
-            draw_text(surface, str(judge.combo), 52, WHITE, (PANEL_W // 2, LANE_TOP - 22), 'midbottom')
+        if combo >= 3:
+            draw_text(surface, str(combo), 52, WHITE, (PANEL_W // 2, LANE_TOP - 22), 'midbottom')
             draw_text(surface, '連擊', 22, DIM, (PANEL_W // 2, LANE_TOP - 2), 'midbottom')
 
         bar_y = LANE_TOP + LANE_H + 14
@@ -381,23 +406,12 @@ class PlaySession:
         pygame.draw.rect(surface, (52, 50, 62), (PANEL_W, bar_y, W - PANEL_W - 24, 6))
         pygame.draw.rect(surface, (205, 205, 215), (PANEL_W, bar_y, round((W - PANEL_W - 24) * progress), 6))
         x = PANEL_W
-        for grade in Grade:
-            x = draw_text(surface, f'{grade.value} {judge.counts[grade]}', 24, GRADE_COLOR[grade],
-                          (x, bar_y + 22)).right + 28
+        for text, color in stats:
+            x = draw_text(surface, text, 24, color, (x, bar_y + 22)).right + 28
 
-        if now_ms < 0:
+        if seen_ms < 0:
             draw_text(surface, '準備', 72, WHITE, ((JUDGE_X + W) // 2, LANE_Y), 'center')
-        draw_text(surface, 'F J 咚　D K 咖　Esc 返回選曲', 22, DIM, (W // 2, H - STATUS_H - 30), 'center')
-
-    def draw_drum(self, surface, now_ms):
-        pygame.draw.rect(surface, PANEL, (0, LANE_TOP, PANEL_W, LANE_H))
-        center = (PANEL_W // 2, LANE_Y)
-        don = fade(now_ms - self.flash[Kind.DON], FLASH_MS)
-        ka = fade(now_ms - self.flash[Kind.KA], FLASH_MS)
-        pygame.draw.circle(surface, OUTLINE, center, 60)
-        pygame.draw.circle(surface, mix((150, 98, 60), (120, 215, 255), ka), center, 57)
-        pygame.draw.circle(surface, OUTLINE, center, 44)
-        pygame.draw.circle(surface, mix((232, 218, 190), (255, 90, 50), don), center, 42)
+        draw_text(surface, self.hint, 22, DIM, (W // 2, H - STATUS_H - 30), 'center')
 
 
 class SelectScene:
@@ -414,6 +428,8 @@ class SelectScene:
             game.update_config(dataclasses.replace(game.config, align=next(a for a in Align if a is not game.config.align)))
         if key == pygame.K_c:
             return CalibrationScene(game)
+        if key == pygame.K_v:
+            return SyncScene(game)
         if key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_SPACE) and entries:
             chart = entries[game.selected].chart
             if chart is not None:
@@ -426,7 +442,7 @@ class SelectScene:
         draw_text(surface, '太鼓 Taiko', 56, WHITE, (64, 36))
         draw_text(surface, '選擇譜面', 26, DIM, (68, 108))
         if not entries:
-            draw_text(surface, f'{CHARTS.name}/ 裡沒有 .tja 譜面', 30, ERROR, (68, 180))
+            draw_text(surface, f'{CHARTS.name} 資料夾裡沒有譜面檔（.tja）', 30, ERROR, (68, 180))
         for row, entry in enumerate(entries):
             y = 170 + row * 60
             if row == self.game.selected:
@@ -438,10 +454,12 @@ class SelectScene:
                 draw_text(surface, entry.chart.title or entry.path.stem, 30, WHITE, (76, y))
         if entries:
             self.draw_details(surface, entries[self.game.selected])
-        self.draw_settings(surface, 660, 430)
+        self.draw_settings(surface, DETAIL_X, 410)
 
-        draw_text(surface, '↑ ↓ 選曲　Enter / Space 開始　Tab 切換對齊　C 校正　Esc 離開', 24, DIM, (64, H - STATUS_H - 112))
-        y = H - STATUS_H - 50
+        draw_text(surface, '換電腦或螢幕時：先按 C 量打擊延遲，再按 V 對齊聲音和畫面', 22, DIM, (64, H - STATUS_H - 138))
+        draw_text(surface, '↑ ↓ 選曲　Enter / Space 開始　C 打擊延遲校正　V 聲音畫面同步　Tab 切換板子的計時方式　Esc 離開',
+                  24, DIM, (64, H - STATUS_H - 102))
+        y = H - STATUS_H - 46
         draw_note(surface, Kind.DON, (80, y), 14)
         x = draw_text(surface, 'F  J  咚 DON', 24, WHITE, (106, y), 'midleft').right + 48
         draw_note(surface, Kind.KA, (x, y), 14)
@@ -449,32 +467,38 @@ class SelectScene:
         return self
 
     def draw_details(self, surface, entry):
-        x, y = 660, 170
+        x, y = DETAIL_X, 164
         draw_text(surface, entry.path.name, 24, DIM, (x, y))
         if entry.chart is None:
-            draw_text(surface, entry.error, 24, ERROR, (x, y + 44))
+            draw_text(surface, '這個譜面檔有錯，遊戲讀不進來：', 24, ERROR, (x, y + 44))
+            draw_text(surface, entry.error, 22, ERROR, (x, y + 80))
             return
         chart = entry.chart
         seconds = round(chart.end_ms / 1000)
-        draw_text(surface, chart.title or entry.path.stem, 40, WHITE, (x, y + 36))
+        draw_text(surface, chart.title or entry.path.stem, 40, WHITE, (x, y + 34))
         draw_text(surface, f'BPM {chart.bpm:g}　音符 {len(chart.notes)}　長度 {seconds // 60}:{seconds % 60:02d}',
-                  26, WHITE, (x, y + 100))
+                  26, WHITE, (x, y + 96))
         wave = wave_file(chart)
         if wave is not None:
-            draw_text(surface, f'音訊　{wave.name}', 26, WHITE, (x, y + 144))
+            draw_text(surface, f'音樂　{wave.name}', 26, WHITE, (x, y + 136))
         elif chart.wave is None:
-            draw_text(surface, '音訊　節拍器', 26, WHITE, (x, y + 144))
+            draw_text(surface, '音樂　節拍器', 26, WHITE, (x, y + 136))
         else:
-            draw_text(surface, f'找不到 {chart.wave.name}，改用節拍器', 26, AMBER, (x, y + 144))
+            draw_text(surface, f'找不到音樂檔 {chart.wave.name}，改放節拍器', 26, AMBER, (x, y + 136))
         if entry.warnings:
-            draw_text(surface, f'{len(entry.warnings)} 處音符間隔太短，板子可能打不到（詳見主控台）',
-                      22, AMBER, (x, y + 188))
+            draw_text(surface, f'有 {len(entry.warnings)} 處音符間隔不到 {BOARD_MIN_GAP_MS / 1000:g} 秒，板子可能來不及偵測',
+                      22, AMBER, (x, y + 178))
+            draw_text(surface, '（清單印在終端機）', 22, AMBER, (x, y + 206))
 
     def draw_settings(self, surface, x, y):
         config = self.game.config
-        draw_text(surface, f'板子對齊　{config.align.value}', 26, WHITE, (x, y))
-        offsets = '　'.join(f'{name} {config.offset_ms(column):+.0f}' for column, name in COLUMN_NAMES.items())
-        draw_text(surface, f'校正值　{offsets} ms', 22, DIM, (x, y + 40))
+        clock, receive = (config.board_offset_ms[a] for a in (Align.BOARD_CLOCK, Align.RECEIVE))
+        draw_text(surface, f'板子計時方式　{ALIGN_CHOICES[config.align]}', 26, WHITE, (x, y))
+        label = draw_text(surface, '打擊延遲　', 22, DIM, (x, y + 42))
+        draw_text(surface, f'鍵盤 {config.key_offset_ms:+.0f} ms', 22, DIM, label.topright)
+        draw_text(surface, f'板子 {clock:+.0f} ms（{ALIGN_NAMES[Align.BOARD_CLOCK]}）／ '
+                           f'{receive:+.0f} ms（{ALIGN_NAMES[Align.RECEIVE]}）', 22, DIM, (label.right, y + 70))
+        draw_text(surface, f'聲音畫面偏移　{config.visual_offset_ms:+.0f} ms', 22, DIM, (x, y + 102))
 
 
 class PlayScene:
@@ -482,7 +506,7 @@ class PlayScene:
         self.game = game
         self.session = PlaySession(chart)
         load_track(chart)
-        self.clock = SongClock(game.config.audio_offset_ms, clock)
+        self.clock = SongClock(clock)
         self.log = BoardLog(game.log_dir, chart)
         self.fallbacks = 0
 
@@ -507,7 +531,7 @@ class PlayScene:
             judged = self.session.hit(Hit(t, board_hit.kind, 'board'), now)
             self.log.write(board_hit, times, used, judged)
         self.session.update(now, self.game.grace_ms)
-        self.session.draw(surface, now)
+        self.session.draw(surface, now, config.visual_offset_ms)
         if self.session.finished:
             pygame.mixer.music.fadeout(800)
             self.log.close()
@@ -542,113 +566,340 @@ class ResultScene:
             draw_text(surface, str(judge.counts[grade]), 40, WHITE, (W // 2 + 40, y), 'midleft')
         draw_text(surface, f'最大連擊 {judge.max_combo}', 32, WHITE, (W // 2, 520), 'center')
         if self.fallbacks:
-            draw_text(surface, f'板端時鐘尚未同步，{self.fallbacks} 下改用接收時間判定', 22, AMBER, (W // 2, 566), 'center')
+            draw_text(surface, f'有 {self.fallbacks} 下揮擊發生時，遊戲還沒對準板子的時鐘，這幾下改用收到訊息的時間判定',
+                      22, AMBER, (W // 2, 566), 'center')
         if self.log_path is not None:
-            draw_text(surface, f'板子紀錄　{self.log_path.parent.name}/{self.log_path.name}', 22, DIM, (W // 2, 600), 'center')
+            draw_text(surface, f'這次的板子揮擊紀錄存在 {self.log_path.parent.name}/{self.log_path.name}', 22, DIM,
+                      (W // 2, 600), 'center')
         draw_text(surface, 'Space 再玩一次　Esc 返回選曲', 24, DIM, (W // 2, H - STATUS_H - 40), 'center')
         return self
 
 
+CAL_TRACK_MS = 100 * CAL_BEAT_MS  # a whole number of beats, so the looping track keeps the beat
+CAL_CENTER = (380, 420)
+CAL_TEXT_X = 660  # right of the widest ripple
+RIPPLE_PX_PER_MS = 0.3  # a hit 20 ms late rings 6 px inside its click
+LABEL_MS = 900
+CLICK_RIPPLE = WHITE
+DROPPED = (92, 92, 106)  # the lowest and highest hit, left out of the calibrated offset
+CAL_SOURCES = {  # name, columns (the first counts the source's hits), ripple color
+    'key': ('鍵盤', (KEY,), AMBER),
+    'board': ('板子', tuple(Align), (90, 190, 250)),
+}
+CAL_LEGEND = (('白圈＝節拍聲', CLICK_RIPPLE), ('橘圈＝你用鍵盤打的', CAL_SOURCES['key'][2]),
+              ('藍圈＝你用板子揮的', CAL_SOURCES['board'][2]))
+
+
+def offset_text(dt_ms: float) -> str:
+    ms = round(dt_ms)
+    return f'{ms:+d} ms {"晚" if ms > 0 else "早"}' if ms else '0 ms'
+
+
+def draw_ripple(surface, age_ms, color):
+    """A ring that leaves the drum's edge at age 0 and fades out over one beat."""
+    if k := fade(age_ms, CAL_BEAT_MS):
+        pygame.draw.circle(surface, mix(BG, color, k), CAL_CENTER, round(DRUM_R + age_ms * RIPPLE_PX_PER_MS),
+                           max(1, round(5 * k)))
+
+
 class CalibrationScene:
-    """Tap along with a metronome; each column's median offset can replace its calibrated value."""
+    """打擊延遲校正: hit along with a metronome that runs until every source in use has CAL_HITS hits. A ring ripples
+    from the drum at each click and at each hit's song time, so a late hit's ring trails inside its click's.
+    A source saves its trimmed mean raw offset the moment it is done."""
 
     def __init__(self, game: Game, clock=time.perf_counter):
         self.game = game
+        self.before = game.config
         self.cal = Calibration()
-        wav = taiko_sound.metronome_wav(CAL_BPM, 0, self.cal.beats_ms[-1] + CAL_BEAT_MS / 2)
-        pygame.mixer.music.load(io.BytesIO(wav), 'wav')
-        self.clock = SongClock(game.config.audio_offset_ms, clock)
-        self.done = False
+        pygame.mixer.music.load(io.BytesIO(taiko_sound.metronome_wav(CAL_BPM, 0, CAL_TRACK_MS)), 'wav')
+        self.clock = SongClock(clock, loops=-1)
+        self.stopped_ms: float | None = None  # song time the metronome stopped at
+        self.hits: list[tuple[float, str]] = []  # (song ms, source) of every hit, for its ripple
+        self.label = (-math.inf, '', WHITE)  # (when, text, color) of the last hit that landed on a click
 
     def on_key(self, key):
-        if key == pygame.K_ESCAPE:
+        if key in (pygame.K_ESCAPE, pygame.K_SPACE):
             pygame.mixer.music.stop()
-            return SelectScene(self.game)
-        if key in (pygame.K_RETURN, pygame.K_KP_ENTER) and self.done:
-            medians = self.cal.medians()
-            if medians:
-                self.game.update_config(self.game.config.calibrated(medians))
-            return SelectScene(self.game)
-        if key in KEYS and not self.done:
+            return SelectScene(self.game) if key == pygame.K_ESCAPE else CalibrationScene(self.game, self.clock.clock)
+        if key in KEYS:
             hit_sounds()[KEYS[key]].play()
-            raw = self.clock.now_ms()
-            self.cal.add({KEY: raw}, raw - self.game.config.key_offset_ms)
+            now = self.clock.now_ms()
+            corrected = now - self.game.config.key_offset_ms
+            self.hit('key', {KEY: now}, corrected, corrected, now)
         return self
+
+    def hit(self, source, raw_ms, corrected_ms, shown_ms, now_ms):
+        """corrected_ms picks the click and raw_ms is recorded on it. The ripple and the label use shown_ms: the
+        hit under today's offsets and, from the board, the active alignment."""
+        _, columns, color = CAL_SOURCES[source]
+        self.hits.append((shown_ms, source))
+        click = self.cal.add(raw_ms, corrected_ms)
+        if click is None:
+            return
+        self.label = (now_ms, offset_text(shown_ms - click * CAL_BEAT_MS), color)
+        if self.cal.done(columns[0]):
+            means = {column: mean for column in columns if (mean := self.cal.trimmed_mean(column)) is not None}
+            self.game.update_config(self.game.config.calibrated(means))
+            if all(self.cal.done(cols[0]) for _, cols, _ in CAL_SOURCES.values() if self.cal.count(cols[0])):
+                pygame.mixer.music.stop()
+                self.stopped_ms = now_ms
 
     def frame(self, surface, board_hits):
         self.clock.tick()
         now = self.clock.now_ms()
-        if not self.done:
+        origin, config = self.clock.origin_ms, self.game.config
+        for board_hit in board_hits:
             # No hit sound for board swings here: hearing it ~250 ms late would pull the player off the beat.
-            origin, offsets = self.clock.origin_ms, self.game.config.board_offset_ms
-            for hit in board_hits:
-                corrected, _ = pick(board_song_ms(hit, origin, offsets), Align.BOARD_CLOCK)
-                self.cal.add(board_song_ms(hit, origin, dict.fromkeys(Align, 0.0)), corrected)
-            self.done = now > self.cal.beats_ms[-1] + WINDOW_MS + self.game.grace_ms
+            times = board_song_ms(board_hit, origin, config.board_offset_ms)
+            self.hit('board', board_song_ms(board_hit, origin, dict.fromkeys(Align, 0.0)),
+                     pick(times, Align.BOARD_CLOCK)[0], pick(times, config.align)[0], now)
         self.draw(surface, now)
         return self
 
-    def draw(self, surface, now):
-        cal, config = self.cal, self.game.config
+    def result(self, column) -> list[str]:
+        hits, dropped, mean = self.cal.hits(column), self.cal.dropped(column), self.cal.trimmed_mean(column)
+        if mean is None:
+            return [f'有 {CAL_HITS - len(hits)} 下沒有{COLUMN_NAMES[column]}，{COLUMN_NAMES[column]}的設定不變']
+        kept = [h for i, h in enumerate(hits) if i not in dropped]
+        return [f'去掉最快和最慢各一下，其餘 {len(kept)} 下平均 {mean:+.0f} ms',
+                f'這 {len(kept)} 下最多相差 {max(kept) - min(kept):.0f} ms　'
+                f'設定從 {self.before.offset_ms(column):+.0f} 改成 {self.game.config.offset_ms(column):+.0f} ms']
+
+    def draw(self, surface, now_ms):
+        cal = self.cal
+        seen_ms = now_ms - self.game.config.visual_offset_ms  # the song time the ripples are drawn at
         surface.fill(BG)
-        draw_text(surface, '校正', 56, WHITE, (64, 36))
-        draw_text(surface, f'節拍器 BPM {CAL_BPM}：先聽 {CAL_COUNT_IN} 拍，再跟著後面 {CAL_BEATS} 拍各打一下'
-                           '（鍵盤 F J D K 或板子揮動，可同時）', 24, DIM, (68, 108))
-        first = cal.beats_ms[0]
-        label = '完成' if self.done else '打！' if now > first - CAL_BEAT_MS / 2 else '預備'
-        draw_text(surface, label, 64, AMBER if label == '打！' else WHITE, (W - 64, 40), 'topright')
+        draw_text(surface, '打擊延遲校正', 56, WHITE, (64, 36))
+        draw_text(surface, f'量你打下去到遊戲收到之間的延遲。聽節拍聲，鍵盤和板子各打滿 {CAL_HITS} 下，遊戲會自動存起來',
+                  24, DIM, (68, 108))
 
-        beat_now = math.floor(now / CAL_BEAT_MS)
-        flash = fade(now - beat_now * CAL_BEAT_MS, 300)
-        for k in range(CAL_COUNT_IN + CAL_BEATS):
-            center = (130 + k * 92, 186)
-            r = 10 if k < CAL_COUNT_IN else 18
-            pygame.draw.circle(surface, mix(LANE_BG, WHITE, flash) if k == beat_now else LANE_BG, center, r)
-            pygame.draw.circle(surface, DIM if k < CAL_COUNT_IN else WHITE, center, r, 2)
+        last = math.floor(seen_ms / CAL_BEAT_MS)
+        for click in (last - 1, last):
+            if click >= 0 and (self.stopped_ms is None or click * CAL_BEAT_MS <= self.stopped_ms):
+                draw_ripple(surface, seen_ms - click * CAL_BEAT_MS, CLICK_RIPPLE)
+        for t, source in self.hits:
+            draw_ripple(surface, seen_ms - t, CAL_SOURCES[source][2])
+        draw_drum(surface, CAL_CENTER, dict.fromkeys(Kind, -math.inf), now_ms)
+        draw_text(surface, '聽節拍聲，在響的時候打', 40, WHITE, (CAL_CENTER[0], 146), 'midtop')
 
-        columns = {KEY: 470, Align.RECEIVE: 760, Align.BOARD_CLOCK: 1060}
-        top = 244
-        draw_text(surface, '拍', 24, DIM, (150, top), 'midtop')
-        for column, x in columns.items():
-            name = COLUMN_NAMES[column]
-            draw_text(surface, name if column == KEY else f'板子 {name}', 24, DIM, (x, top), 'midtop')
-        for i in range(CAL_BEATS):
-            y = top + 40 + i * 32
-            draw_text(surface, str(i + 1), 24, WHITE, (150, y), 'midtop')
-            for column, x in columns.items():
-                offset = cal.offsets[column][i]
-                draw_text(surface, '—' if offset is None else f'{offset:+.0f} ms', 24,
-                          DIM if offset is None else WHITE, (x, y), 'midtop')
+        x = CAL_TEXT_X
+        label_t, text, color = self.label
+        if k := fade(now_ms - label_t, LABEL_MS):
+            draw_text(surface, text, 56, color, (x, 146), alpha=round(255 * min(1, 2 * k)))
+        legend_x = x
+        for text, color in CAL_LEGEND:
+            legend_x = draw_text(surface, text, 22, color, (legend_x, 236), 'midleft').right + 22
+        for top, (name, columns, color) in zip((280, 420), CAL_SOURCES.values()):
+            n, done = cal.count(columns[0]), cal.done(columns[0])
+            draw_text(surface, f'{name}　{"已儲存" if done else f"{n} / {CAL_HITS}"}', 28, color if n else DIM, (x, top))
+            for row, column in enumerate(columns if n else ()):
+                y = top + 40 + row * 86
+                hit_x = x if column == KEY else draw_text(surface, COLUMN_NAMES[column], 20, DIM, (x, y)).right + 14
+                dropped = cal.dropped(column)
+                for i, offset in enumerate(cal.hits(column)):
+                    rect = draw_text(surface, f'{offset:+.0f}', 20, DROPPED if i in dropped else WHITE if dropped else DIM,
+                                     (hit_x, y))
+                    if i in dropped:
+                        pygame.draw.line(surface, DROPPED, rect.midleft, rect.midright, 2)
+                    hit_x = rect.right + 12
+                for line, text in enumerate(self.result(column) if done else ()):
+                    draw_text(surface, text, 22, WHITE, (x, y + 26 + 26 * line))
+        hint = 'Space 再校正一次　Esc 回選曲' if self.stopped_ms is not None else \
+            f'用 F J D K 或揮板子都可以，咚咖都算　Space 重來　Esc 回選曲（已打滿 {CAL_HITS} 下的會保留）'
+        draw_text(surface, hint, 22, DIM, (W // 2, H - STATUS_H - 30), 'center')
 
-        y = top + 48 + CAL_BEATS * 32
-        pygame.draw.line(surface, LANE_EDGE, (100, y - 6), (W - 100, y - 6), 1)
-        draw_text(surface, '中位數', 24, DIM, (150, y + 4), 'midtop')
-        draw_text(surface, '目前', 22, DIM, (150, y + 40), 'midtop')
-        medians = cal.medians()
-        for column, x in columns.items():
-            n = len(cal.hits(column))
-            if column in medians:
-                draw_text(surface, f'{medians[column]:+.0f} ms', 28, GRADE_COLOR[Grade.GOOD], (x, y), 'midtop')
-            else:
-                draw_text(surface, f'{n} 下（需 {CAL_MIN_HITS} 下）', 22, DIM, (x, y + 4), 'midtop')
-            draw_text(surface, f'{config.offset_ms(column):+.0f} ms', 22, DIM, (x, y + 40), 'midtop')
 
-        if not self.done:
-            hint = 'Esc 取消'
-        elif medians:
-            hint = f'Enter 儲存達 {CAL_MIN_HITS} 下的中位數　Esc 取消'
+# One note per beat from song time 0, so the notes fall on Calibration's clicks.
+SYNC_CHART = parse_tja(f'TITLE:聲音畫面同步\nBPM:{CAL_BPM}\n#START\n' + '1111,\n' * 16 + '#END\n', HERE)
+SYNC_NOTE_MS = tuple(note.t_ms for note in SYNC_CHART.notes)
+SYNC_LIMIT_MS = 300
+SYNC_FIELD = pygame.Rect(470, 460, 180, 60)
+SYNC_CONFIRM = pygame.Rect(680, 460, 140, 60)
+SYNC_CANCEL = pygame.Rect(840, 460, 140, 60)
+SYNC_AUTO = pygame.Rect(470, 540, 200, 50)
+SYNC_BUTTONS = ((SYNC_CONFIRM, pygame.K_RETURN), (SYNC_CANCEL, pygame.K_ESCAPE), (SYNC_AUTO, pygame.K_a))
+SYNC_LINES = [('↑ ↓ 調 1 ms，也可以直接輸入數字', DIM), (f'範圍 -{SYNC_LIMIT_MS} ~ +{SYNC_LIMIT_MS} ms', DIM),
+              ('數字越大，音符越晚碰到圈圈', DIM)]
+DIGITS = {getattr(pygame, f'K_{d}'): str(d) for d in range(10)} | {getattr(pygame, f'K_KP{d}'): str(d) for d in range(10)}
+
+
+class SyncSession(PlaySession):
+    """The metronome chart on the play screen, drawn offset_ms late. Nothing is judged: each note vanishes into a
+    良 burst when it is drawn on the circle, so the picture marks the moment the click should sound.
+
+    While auto runs (自動偵測) the hits of each source are recorded in its column: the keyboard's, or the active
+    timing method's for the board."""
+
+    def __init__(self, offset_ms: int, board_column: Align):
+        super().__init__(SYNC_CHART)
+        self.offset_ms = offset_ms
+        self.columns = {'key': KEY, 'board': board_column}
+        self.auto: Calibration | None = None
+        self.result = ''  # what the last auto run found, shown until the next edit
+
+    @property
+    def hint(self):
+        if self.auto is not None:
+            return '用 F J D K 或揮板子都可以，咚咖都算　Esc 停止自動偵測'
+        return '調整數字，讓音符碰到圈圈的那一刻剛好響一聲　Enter 儲存　Esc 取消'
+
+    def hud(self):
+        if self.auto is not None:
+            lines = [('聲音已關。看音符碰到圈圈的那一刻打', AMBER),
+                     *((f'{name} {self.auto.count(self.columns[source])} / {CAL_HITS}', color)
+                       for source, (name, _, color) in CAL_SOURCES.items())]
         else:
-            hint = f'沒有來源達 {CAL_MIN_HITS} 下，Enter 不儲存　Esc 取消'
-        draw_text(surface, hint, 24, WHITE if self.done else DIM, (W // 2, H - STATUS_H - 36), 'center')
+            lines = [(self.result, AMBER)] if self.result else SYNC_LINES
+        return f'{self.offset_ms:+d} ms', 0, lines
+
+    def draw(self, surface, now_ms, visual_offset_ms):
+        passed = bisect.bisect_right(SYNC_NOTE_MS, now_ms - visual_offset_ms)
+        self.vanished = set(range(passed))
+        if passed:
+            self.burst = (SYNC_NOTE_MS[passed - 1] + visual_offset_ms, Grade.GOOD)
+        super().draw(surface, now_ms, visual_offset_ms)
+
+
+class SyncScene:
+    """聲音畫面同步: set visual_offset_ms live, with Up/Down or by typing it, until each note reaches the circle on its
+    click. The chart loops.
+
+    自動偵測 finds it instead: with the clicks muted the player hits when a note reaches the circle, so a hit's raw
+    offset (song time before input calibration minus the note) is D + V + I, where D is visual_offset_ms, V the
+    display latency and I the source's input latency. 打擊延遲校正 measured J = A + I for the source, A being the
+    audio latency, so notes reach the circle with the sound at D = A - V = J + D - raw."""
+
+    def __init__(self, game: Game, clock=time.perf_counter):
+        self.game = game
+        self.host_clock = clock
+        self.session = SyncSession(round(max(-SYNC_LIMIT_MS, min(SYNC_LIMIT_MS, game.config.visual_offset_ms))),
+                                   game.config.align)
+        self.text = str(self.session.offset_ms)
+        self.selected = True  # the field's text is selected: the next edit replaces it
+        self.restart()
+
+    def restart(self):
+        load_track(SYNC_CHART)
+        self.clock = SongClock(self.host_clock)
+
+    def set_auto(self, auto: Calibration | None):
+        """Start (a fresh Calibration) or stop auto; the clicks are muted while it runs."""
+        self.session.auto = auto
+        pygame.mixer.music.set_volume(1.0 if auto is None else 0.0)
+
+    def edit(self, text: str):
+        """Take the field's new text if it is a whole number in range, or a number still being typed."""
+        if text not in ('', '-'):
+            try:
+                value = int(text)
+            except ValueError:
+                return
+            if abs(value) > SYNC_LIMIT_MS:
+                return
+            self.session.offset_ms = value
+        self.text = text
+        self.selected = False
+        self.session.result = ''
+
+    def close(self, save: bool):
+        self.set_auto(None)
+        if save:
+            self.game.update_config(dataclasses.replace(self.game.config, visual_offset_ms=self.session.offset_ms))
+        pygame.mixer.music.stop()
+        return SelectScene(self.game)
+
+    def on_key(self, key):
+        if key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+            return self.close(save=True)
+        if self.session.auto is not None:
+            if key == pygame.K_ESCAPE:
+                self.set_auto(None)
+            elif key in KEYS:
+                now = self.clock.now_ms()
+                self.hit('key', now, KEYS[key], now)
+            return self
+        text = '' if self.selected else self.text
+        if key == pygame.K_ESCAPE:
+            return self.close(save=False)
+        if key == pygame.K_a:
+            self.text, self.selected, self.session.result = str(self.session.offset_ms), True, ''
+            self.set_auto(Calibration())
+        elif key in (pygame.K_UP, pygame.K_DOWN):
+            self.edit(str(self.session.offset_ms + (1 if key == pygame.K_UP else -1)))
+            self.selected = True
+        elif key in DIGITS:
+            self.edit(text.removesuffix('0') + DIGITS[key] if text in ('0', '-0') else text + DIGITS[key])
+        elif key in (pygame.K_MINUS, pygame.K_KP_MINUS):
+            self.edit(text.removeprefix('-') if text.startswith('-') else '-' + text)
+        elif key == pygame.K_BACKSPACE:
+            self.edit(text[:-1])
+        return self
+
+    def on_click(self, pos):
+        key = next((key for rect, key in SYNC_BUTTONS if rect.collidepoint(pos)), None)
+        return self if key is None else self.on_key(key)
+
+    def hit(self, source, raw_ms, kind, now_ms):
+        """One auto hit. raw_ms is its song time before input calibration, None when the active timing method has
+        none. Matched to a note by its corrected time, as 打擊延遲校正 does; the first source to reach CAL_HITS
+        hits puts its result in the field."""
+        session = self.session
+        session.flash[kind] = now_ms
+        column = session.columns[source]
+        j = self.game.config.offset_ms(column)
+        if raw_ms is None or raw_ms - j >= SYNC_NOTE_MS[-1] + CAL_BEAT_MS / 2:  # past the last note
+            return
+        if session.auto.add({column: raw_ms}, raw_ms - j) is None or not session.auto.done(column):
+            return
+        value = round(max(-SYNC_LIMIT_MS, min(SYNC_LIMIT_MS, j + session.offset_ms - session.auto.trimmed_mean(column))))
+        self.set_auto(None)
+        self.edit(str(value))
+        self.selected = True
+        session.result = f'自動偵測結果 {value:+d} ms（用{CAL_SOURCES[source][0]} {CAL_HITS} 下）。按 Enter 或 確認 儲存'
+
+    def frame(self, surface, board_hits):
+        self.clock.tick()
+        if self.clock.now_ms() >= SYNC_CHART.end_ms:
+            self.restart()
+        now = self.clock.now_ms()
+        if self.session.auto is not None:  # otherwise nothing is hit here
+            for board_hit in board_hits:
+                raw = board_song_ms(board_hit, self.clock.origin_ms, dict.fromkeys(Align, 0.0))
+                self.hit('board', raw[self.session.columns['board']], board_hit.kind, now)
+        self.session.draw(surface, now, self.session.offset_ms)
+
+        field = SYNC_FIELD
+        draw_text(surface, '音符延後', 28, WHITE, (field.left - 20, field.centery), 'midright')
+        pygame.draw.rect(surface, LANE_BG, field, border_radius=8)
+        pygame.draw.rect(surface, AMBER if self.text in ('', '-') else WHITE, field, 2, border_radius=8)
+        text_w, text_h = font(36).size(self.text)
+        right = field.right - 64
+        if self.selected:
+            pygame.draw.rect(surface, (64, 92, 150), (right - text_w - 4, field.centery - text_h // 2, text_w + 8, text_h))
+        else:
+            pygame.draw.line(surface, WHITE, (right + 3, field.centery - 16), (right + 3, field.centery + 16), 2)
+        draw_text(surface, self.text, 36, WHITE, (right, field.centery), 'midright')
+        draw_text(surface, 'ms', 26, DIM, (field.right - 14, field.centery), 'midright')
+        auto = ('偵測中…', (52, 52, 64)) if self.session.auto is not None else ('自動偵測（A）', (60, 96, 150))
+        for rect, (label, color) in zip((SYNC_CONFIRM, SYNC_CANCEL, SYNC_AUTO),
+                                        (('確認', (196, 64, 48)), ('取消', (70, 70, 86)), auto)):
+            pygame.draw.rect(surface, color, rect, border_radius=8)
+            draw_text(surface, label, 26, WHITE, rect.center, 'center')
+        draw_text(surface, '自動偵測要先用同一種輸入做過 C 打擊延遲校正，結果才準', 22, DIM,
+                  (SYNC_AUTO.left, SYNC_AUTO.bottom + 8))
+        return self
 
 
 def board_state(link: BoardLink) -> tuple[str, tuple[int, int, int]]:
     if link.error:
-        return f'板子 無法監聽連接埠 {link.port}（調校 GUI 開著嗎？）鍵盤照常可玩', ERROR
+        return f'板子：{link.port} 埠被占用，可能是調校 GUI 還開著，請先關掉它。鍵盤照常可玩', ERROR
     if not link.connected:
-        return f'板子 未連線（等待連接埠 {link.port}）', DIM
-    mode = {'EVENT_ONLY': '事件模式', None: '確認模式中'}.get(link.mode, f'{link.mode} 模式')
-    return f'板子 已連線・{mode}　時鐘同步 {len(link.sync)} 筆', WHITE
+        return f'板子：未連線（遊戲在 {link.port} 埠等板子連上）', DIM
+    if link.mode is None:
+        return '板子：已連線，正在確認模式', WHITE
+    if link.mode == 'EVENT_ONLY':
+        return f'板子：已連線，只傳揮擊結果　已收到 {len(link.sync)} 筆板子時間', WHITE
+    return '板子：已連線，但在調校模式（會傳六軸資料），請按板子的 RESET 重新連線', AMBER
 
 
 def draw_status(surface, game: Game):
@@ -656,7 +907,7 @@ def draw_status(surface, game: Game):
     y = H - STATUS_H // 2
     text, color = board_state(game.link)
     x = draw_text(surface, text, 18, color, (16, y), 'midleft').right
-    draw_text(surface, f'對齊 {game.config.align.value}', 18, WHITE, (x + 28, y), 'midleft')
+    draw_text(surface, f'計時：{ALIGN_NAMES[game.config.align]}', 18, WHITE, (x + 28, y), 'midleft')
     if warning := game.link.warning:
         draw_text(surface, warning, 18, AMBER, (W - 16, y), 'midright')
 
@@ -679,6 +930,8 @@ def run(screen, game: Game):
                 scene = scene.on_key(event.key)
                 if scene is None:
                     return
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and hasattr(scene, 'on_click'):
+                scene = scene.on_click(event.pos)
         scene = step(game, scene, screen)
         pygame.display.flip()
         clock.tick(120)

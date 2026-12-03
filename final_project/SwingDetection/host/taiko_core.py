@@ -111,7 +111,10 @@ def parse_tja(text: str, base_dir: Path) -> Chart:
     )
 
 
-def chart_warnings(chart: Chart, min_gap_ms: float = 500) -> list[str]:
+BOARD_MIN_GAP_MS = 500  # the board needs this long between swings
+
+
+def chart_warnings(chart: Chart, min_gap_ms: float = BOARD_MIN_GAP_MS) -> list[str]:
     return [
         f'note {i} at {b.t_ms:.0f} ms is {b.t_ms - a.t_ms:.0f} ms after the previous note '
         f'(board needs >= {min_gap_ms:.0f} ms)'
@@ -248,39 +251,52 @@ def pick(times: Mapping[Align, float | None], align: Align) -> tuple[float, Alig
 KEY = 'key'  # calibration column of the keyboard; the board's columns are the Align members
 CAL_BPM = 100
 CAL_BEAT_MS = 60000 / CAL_BPM
-CAL_COUNT_IN = 4
-CAL_BEATS = 8
-CAL_MIN_HITS = 6
+CAL_HITS = 8
 
 
 class Calibration:
-    """Tap along with a metronome: CAL_COUNT_IN beats to listen, then CAL_BEATS beats to hit.
+    """Hit along with a metronome that clicks every CAL_BEAT_MS from song time 0, for as long as it takes.
 
-    Per column and beat it keeps the first hit's raw offset: its song time before calibration minus the
-    beat. A column's median raw offset is its calibrated offset.
+    Per column and click it keeps the first hit's raw offset: its song time before calibration minus the
+    click. The keyboard is a source with one column. The board is a source whose two columns, its
+    alignments, come from the same swings. A source is done at CAL_HITS hits, and each of its columns is
+    then calibrated to the mean of its raw offsets without the lowest and the highest.
     """
 
     def __init__(self):
-        self.beats_ms = tuple((CAL_COUNT_IN + i) * CAL_BEAT_MS for i in range(CAL_BEATS))
-        self.offsets: dict[str | Align, list[float | None]] = {column: [None] * CAL_BEATS for column in (KEY, *Align)}
+        self.offsets: dict[str | Align, dict[int, float | None]] = {column: {} for column in (KEY, *Align)}
 
     def add(self, raw_ms: Mapping[str | Align, float | None], corrected_ms: float) -> int | None:
-        """Record one hit and return its beat index, or None when it is off the hit beats or the beat
-        already has a hit. raw_ms maps the hit's columns to song time before calibration (None: not
-        measured). corrected_ms, the hit with today's offsets applied, picks the beat, so a board event
-        that arrives more than half a beat late still lands on its own beat."""
-        beat = round((corrected_ms - self.beats_ms[0]) / CAL_BEAT_MS)
-        if not 0 <= beat < CAL_BEATS or any(self.offsets[column][beat] is not None for column in raw_ms):
+        """Record one hit and return its click, or None when that click is before the first, already has a
+        hit from this source, or the source is done. raw_ms maps the hit's columns to song time before
+        calibration (None: not measured). corrected_ms, the hit with today's offsets applied, picks the
+        click, so a board event that arrives more than half a beat late still lands on its own click."""
+        click = round(corrected_ms / CAL_BEAT_MS)
+        if click < 0 or any(click in self.offsets[column] or self.done(column) for column in raw_ms):
             return None
         for column, t in raw_ms.items():
-            if t is not None:
-                self.offsets[column][beat] = t - self.beats_ms[beat]
-        return beat
+            self.offsets[column][click] = None if t is None else t - click * CAL_BEAT_MS
+        return click
+
+    def count(self, column: str | Align) -> int:
+        """Hits of the column's source so far, measured in this column or not."""
+        return len(self.offsets[column])
+
+    def done(self, column: str | Align) -> bool:
+        return self.count(column) >= CAL_HITS
 
     def hits(self, column: str | Align) -> list[float]:
-        return [offset for offset in self.offsets[column] if offset is not None]
+        return [offset for offset in self.offsets[column].values() if offset is not None]
 
-    def medians(self) -> dict[str | Align, float]:
-        """Median raw offset of every column with at least CAL_MIN_HITS hits."""
-        return {column: statistics.median(self.hits(column)) for column in self.offsets
-                if len(self.hits(column)) >= CAL_MIN_HITS}
+    def dropped(self, column: str | Align) -> set[int]:
+        """Where in hits(column) the lowest and the highest hit are, once there are CAL_HITS: the two the
+        calibrated offset leaves out. Ties drop the first lowest and the last highest."""
+        hits = self.hits(column)
+        if len(hits) < CAL_HITS:
+            return set()
+        return {min(range(len(hits)), key=hits.__getitem__), max(reversed(range(len(hits))), key=hits.__getitem__)}
+
+    def trimmed_mean(self, column: str | Align) -> float | None:
+        """The column's calibrated offset, once its source is done and every one of its hits measured it."""
+        hits, dropped = self.hits(column), self.dropped(column)
+        return statistics.fmean(h for i, h in enumerate(hits) if i not in dropped) if dropped else None

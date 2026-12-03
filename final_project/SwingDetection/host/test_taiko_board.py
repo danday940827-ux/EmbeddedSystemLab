@@ -80,7 +80,8 @@ class BoardLinkTests(TempDirTest):
         self.feed('board_status', (300, 'DEBUG', 0, 0, 0, 0), 60_000)
         self.feed('don', (1, 1_900), 61_700)
         self.assertEqual(self.link.poll(), [BoardHit(Kind.DON, 1, 1_900, {Align.RECEIVE: 61_700, Align.BOARD_CLOCK: 61_600})])
-        self.assertEqual(self.link.warning, '板子不在事件模式（DEBUG）')
+        self.assertEqual(game.board_state(self.link)[0], '板子：已連線，但在調校模式（會傳六軸資料），請按板子的 RESET 重新連線')
+        self.assertEqual(self.link.warning, '')  # the status line already says it
 
     def test_listen_failure_is_reported(self):
         with socket.create_server(('127.0.0.1', 0)) as busy:
