@@ -197,6 +197,37 @@ class TimelineTest(TempDirTest):
         return scene
 
 
+class ResetTests(TempDirTest):
+    CALIBRATED = game.Config(-14, -8.6, {Align.RECEIVE: -875.1, Align.BOARD_CLOCK: -57.1}, Align.RECEIVE, 300, 8010)
+
+    def select(self):
+        g = make_game(self.dir, config=self.CALIBRATED, entries=[])
+        game.save_config(g.config_path, g.config)
+        return g, game.SelectScene(g)
+
+    def test_r_then_enter_puts_every_calibrated_value_back_and_keeps_a_backup(self):
+        g, scene = self.select()
+        self.assertIs(scene.on_key(pygame.K_r), scene)
+        game.step(g, scene, self.surface)
+        save(self.surface, 'select_reset.png')
+        self.assertIs(scene.on_key(pygame.K_c), scene)  # the question is open: C does not start calibration
+        self.assertIs(scene.on_key(pygame.K_RETURN), scene)
+
+        expected = dataclasses.replace(game.Config(), align=Align.RECEIVE, board_grace_ms=300, port=8010)
+        self.assertEqual(game.load_config(g.config_path), expected)
+        self.assertEqual(g.config, expected)
+        self.assertEqual(game.load_config(g.config_path.with_suffix('.json.bak')), self.CALIBRATED)
+        self.assertIsInstance(scene.on_key(pygame.K_c), game.CalibrationScene)  # the question is closed
+
+    def test_r_then_escape_changes_nothing(self):
+        g, scene = self.select()
+        scene.on_key(pygame.K_r)
+        self.assertIs(scene.on_key(pygame.K_ESCAPE), scene)  # Esc closes the question, it does not quit the game
+        self.assertEqual(game.load_config(g.config_path), self.CALIBRATED)
+        self.assertFalse(g.config_path.with_suffix('.json.bak').exists())
+        self.assertIsNone(scene.on_key(pygame.K_ESCAPE))
+
+
 class CalibrationSceneTests(TimelineTest):
     def key_run(self, offsets):
         """Key hits that many ms after clicks 3, 4, ...; the keyboard starts calibrated to +7."""
@@ -239,6 +270,22 @@ class CalibrationSceneTests(TimelineTest):
         self.assertEqual(saved.key_offset_ms, 0)
         self.assertEqual(g.config, saved)
         self.assertIsInstance(scene.on_key(pygame.K_SPACE), game.CalibrationScene)
+
+    def test_the_metronome_keeps_clicking_after_the_keyboard_is_done_so_the_board_can_follow(self):
+        g = make_game(self.dir, entries=[])
+        clock = FakeClock()
+        scene = game.CalibrationScene(g, clock)
+        self.sync_clocks(g, clock)
+        keys = [(self.click(2 + i) + 20, pygame.K_f) for i in range(8)]
+        scene = self.run_scene(g, clock, scene, keys, self.click(11))
+        self.assertEqual(game.load_config(g.config_path).key_offset_ms, 20)
+        self.assertIsNone(scene.stopped_ms)
+        self.assertTrue(pygame.mixer.music.get_busy())
+
+        swings = [(self.click(12 + i) + 250, self.swing('don', i + 1, self.click(12 + i))) for i in range(8)]
+        scene = self.run_scene(g, clock, scene, swings, self.click(21))
+        self.assertEqual(game.load_config(g.config_path).board_offset_ms[Align.RECEIVE], 250)
+        self.assertIsNotNone(scene.stopped_ms)
 
     def test_swings_past_half_a_beat_late_land_on_their_own_click_before_clock_sync(self):
         offsets = {Align.RECEIVE: 330, Align.BOARD_CLOCK: 5}
@@ -452,7 +499,7 @@ class ScreenTextTests(TimelineTest):
             '板子沒做方向校正', '遊戲沒送出方向設定', '遊戲無法還原方向', '板子拒絕了', '秒沒回應', '跟存檔的',
             '遊戲讀不進來', '音樂　節拍器', '找不到音樂檔', '音符間隔不到', '用電腦收到訊息的時間', '準備', '連擊',
             '遊戲還沒對準板子的時鐘', '這次的板子揮擊紀錄', '節拍聲', '去掉最快和最慢', '沒有板子時間', 'Space 再校正一次',
-            '音符延後', '數字越大', '聲音已關', '自動偵測結果')  # one per state: the tour really drew it
+            '音符延後', '數字越大', '聲音已關', '自動偵測結果', '改回預設嗎')  # one per state: the tour really drew it
 
     def setUp(self):
         super().setUp()
@@ -532,6 +579,9 @@ class ScreenTextTests(TimelineTest):
                     save(self.surface, f'select_{entries[g.selected].path.stem}.png')
         select.on_key(pygame.K_TAB)
         game.step(g, select, self.surface)
+        select.on_key(pygame.K_r)
+        game.step(g, select, self.surface)
+        select.on_key(pygame.K_ESCAPE)
 
         g = self.board_game(connected, status('EVENT_ONLY'))
         clock = FakeClock()

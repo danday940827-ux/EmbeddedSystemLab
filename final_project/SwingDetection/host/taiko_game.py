@@ -6,6 +6,7 @@ import functools
 import io
 import json
 import math
+import shutil
 import time
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -84,6 +85,12 @@ class Config:
         def value(column):
             return round(offsets[column], 1) if column in offsets else self.offset_ms(column)
         return dataclasses.replace(self, key_offset_ms=value(KEY), board_offset_ms={a: value(a) for a in Align})
+
+    def uncalibrated(self) -> 'Config':
+        """Every calibrated value back to its default; the timing method, grace and port stay."""
+        default = Config()
+        return dataclasses.replace(self, visual_offset_ms=default.visual_offset_ms, key_offset_ms=default.key_offset_ms,
+                                   board_offset_ms=default.board_offset_ms)
 
 
 def _port(value) -> int:
@@ -417,9 +424,20 @@ class PlaySession:
 class SelectScene:
     def __init__(self, game: Game):
         self.game = game
+        self.confirming_reset = False  # R asks first; only Enter or Esc answer it
 
     def on_key(self, key):
         game, entries = self.game, self.game.entries
+        if self.confirming_reset:
+            if key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                if game.config_path.exists():
+                    shutil.copyfile(game.config_path, game.config_path.with_suffix(game.config_path.suffix + '.bak'))
+                game.update_config(game.config.uncalibrated())
+            if key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_ESCAPE):
+                self.confirming_reset = False
+            return self
+        if key == pygame.K_r:
+            self.confirming_reset = True
         if key == pygame.K_ESCAPE:
             return None
         if key in (pygame.K_UP, pygame.K_DOWN) and entries:
@@ -440,6 +458,9 @@ class SelectScene:
         entries = self.game.entries
         surface.fill(BG)
         draw_text(surface, '太鼓 Taiko', 56, WHITE, (64, 36))
+        if self.confirming_reset:
+            self.draw_reset_question(surface)
+            return self
         draw_text(surface, '選擇譜面', 26, DIM, (68, 108))
         if not entries:
             draw_text(surface, f'{CHARTS.name} 資料夾裡沒有譜面檔（.tja）', 30, ERROR, (68, 180))
@@ -456,7 +477,8 @@ class SelectScene:
             self.draw_details(surface, entries[self.game.selected])
         self.draw_settings(surface, DETAIL_X, 410)
 
-        draw_text(surface, '換電腦或螢幕時：先按 C 量打擊延遲，再按 V 對齊聲音和畫面', 22, DIM, (64, H - STATUS_H - 138))
+        draw_text(surface, '換電腦或螢幕時：先按 C 量打擊延遲，再按 V 對齊聲音和畫面　R 把校正值改回預設', 22, DIM,
+                  (64, H - STATUS_H - 138))
         draw_text(surface, '↑ ↓ 選曲　Enter / Space 開始　C 打擊延遲校正　V 聲音畫面同步　Tab 切換板子的計時方式　Esc 離開',
                   24, DIM, (64, H - STATUS_H - 102))
         y = H - STATUS_H - 46
@@ -465,6 +487,22 @@ class SelectScene:
         draw_note(surface, Kind.KA, (x, y), 14)
         draw_text(surface, 'D  K  咖 KA', 24, WHITE, (x + 26, y), 'midleft')
         return self
+
+    def draw_reset_question(self, surface):
+        config, default = self.game.config, Config().uncalibrated()
+        box = pygame.Rect(0, 0, 860, 360)
+        box.center = (W // 2, (H - STATUS_H) // 2)
+        pygame.draw.rect(surface, (40, 36, 50), box, border_radius=12)
+        pygame.draw.rect(surface, AMBER, box, 2, border_radius=12)
+        x, y = box.x + 40, box.y + 30
+        draw_text(surface, '要把校正值全部改回預設嗎？', 32, WHITE, (x, y))
+        rows = [('打擊延遲（鍵盤）', config.key_offset_ms, default.key_offset_ms)]
+        rows += [(f'打擊延遲（板子，{ALIGN_NAMES[a]}）', config.board_offset_ms[a], default.board_offset_ms[a]) for a in Align]
+        rows.append(('聲音畫面偏移', config.visual_offset_ms, default.visual_offset_ms))
+        for row, (name, now, then) in enumerate(rows):
+            draw_text(surface, f'{name}　{now:+.0f} ms → {then:+.0f} ms', 24, WHITE, (x, y + 60 + 36 * row))
+        draw_text(surface, '板子計時方式不會改。原本的值會備份成 taiko_local.json.bak', 22, DIM, (x, y + 218))
+        draw_text(surface, 'Enter 改回預設　Esc 取消', 26, AMBER, (x, y + 262))
 
     def draw_details(self, surface, entry):
         x, y = DETAIL_X, 164
@@ -603,7 +641,7 @@ def draw_ripple(surface, age_ms, color):
 
 
 class CalibrationScene:
-    """打擊延遲校正: hit along with a metronome that runs until every source in use has CAL_HITS hits. A ring ripples
+    """打擊延遲校正: hit along with a metronome that runs until both sources have CAL_HITS hits, or Esc. A ring ripples
     from the drum at each click and at each hit's song time, so a late hit's ring trails inside its click's.
     A source saves its trimmed mean raw offset the moment it is done."""
 
@@ -640,7 +678,8 @@ class CalibrationScene:
         if self.cal.done(columns[0]):
             means = {column: mean for column in columns if (mean := self.cal.trimmed_mean(column)) is not None}
             self.game.update_config(self.game.config.calibrated(means))
-            if all(self.cal.done(cols[0]) for _, cols, _ in CAL_SOURCES.values() if self.cal.count(cols[0])):
+            # Keep clicking after one source is done, so the player can go on to calibrate the other.
+            if all(self.cal.done(cols[0]) for _, cols, _ in CAL_SOURCES.values()):
                 pygame.mixer.music.stop()
                 self.stopped_ms = now_ms
 
