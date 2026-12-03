@@ -5,7 +5,7 @@ from sensor_config import DEFAULT_CONFIG, accel_clip_mg
 
 
 def estimate_sign(rows, label, accel_range_g=8):
-    _, candidates = replay({'rows': rows, 'meta': {'sensor': {'accel_range_g': accel_range_g}}}, directions=(0, 0))
+    _, candidates = replay({'rows': rows, 'meta': {'sensor': {'accel_range_g': accel_range_g}}}, directions=(0, 0), cooldown_ms=250, quiet_samples=4)
     if len(candidates) != 1:
         raise ValueError('請只做一次清楚的揮動，不要先反向蓄力或連續揮動。')
     c = candidates[0]

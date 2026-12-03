@@ -32,7 +32,7 @@
 /* Update SSID and PASSWORD with own Access point settings */
 #include "wifi_config_local.h"
 
-uint8_t RemoteIP[] = {10,108,123,1};
+uint8_t RemoteIP[] = {10,108,123,47};
 #define RemotePORT	8002
 
 #define WIFI_WRITE_TIMEOUT 200
@@ -302,7 +302,11 @@ int main(void)
     TERMOUT("FIFO ERROR: reset to retry.\r\n");
     while (1) HAL_Delay(500);
   }
-  TERMOUT("GESTURE READY: DON/KA, IMU6 52Hz +/-8g +/-1000dps; trigger=500mg OR 90dps window=200ms cooldown=350ms\r\n");
+#if GESTURE_RECOVERY_ENABLED
+  TERMOUT("GESTURE READY: DON/KA, IMU6 52Hz +/-8g +/-1000dps; trigger=500mg OR 90dps window=200ms cooldown=250ms quiet=4samples\r\n");
+#else
+  TERMOUT("GESTURE READY: TEMP TEST recovery=OFF (cooldown OFF, quiet OFF); window=200ms, direction/classification ON\r\n");
+#endif
   while (1) {
     ServiceSamples();
     if (WIFI_Init()!=WIFI_STATUS_OK) { SamplingDelay(3000); continue; }

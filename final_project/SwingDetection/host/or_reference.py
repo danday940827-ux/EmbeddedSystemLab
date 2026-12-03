@@ -6,7 +6,7 @@ def div0(value, divisor):
     return (abs(value)//divisor) * (-1 if value < 0 else 1)
 
 
-def replay(trial, bias_dps=(2.520, -3.955, -0.875), directions=None):
+def replay(trial, bias_dps=(2.520, -3.955, -0.875), directions=None, cooldown_ms=350, quiet_samples=8, recovery_enabled=True):
     bias = [round(v*1000) for v in bias_dps]
     clip_mg=trial.get('meta',{}).get('sensor',{}).get('accel_range_g',4)*975
     gravity = None
@@ -86,7 +86,7 @@ def replay(trial, bias_dps=(2.520, -3.955, -0.875), directions=None):
                 quiet=ga=aa=0
         else:
             quiet=quiet+1 if gm<25000**2 and am<150**2 else 0
-            if quiet>=8 and ms-last_trigger>=350: armed=True
+            if not recovery_enabled or (quiet>=quiet_samples and ms-last_trigger>=cooldown_ms): armed=True
             ga=ga+1 if gm>=90000**2 else 0
             aa=aa+1 if am>=500**2 else 0
             if armed and (ga>=2 or aa>=2):

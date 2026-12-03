@@ -11,8 +11,11 @@
 #define GESTURE_PEAK_MDPS 80000L
 #define GESTURE_QUIET_MDPS 25000L
 #define GESTURE_WINDOW_MS 200U
-#define GESTURE_COOLDOWN_MS 350U
-#define GESTURE_QUIET_SAMPLES 8U
+#ifndef GESTURE_RECOVERY_ENABLED
+#define GESTURE_RECOVERY_ENABLED 0 /* TEMP TEST: 1 restores cooldown + quiet recovery. */
+#endif
+#define GESTURE_COOLDOWN_MS 250U /* From onset; retain rebound protection. */
+#define GESTURE_QUIET_SAMPLES 4U /* ~77 ms at 52 Hz, after decision. */
 #define GESTURE_DOMINANCE_PERCENT 55U
 #define GESTURE_PRE_SAMPLES 8U
 #define GESTURE_DIRECTION_MG 150L
@@ -146,8 +149,12 @@ static inline GestureKind Gesture_Update(GestureDetector *s,const int16_t *accel
         accel_magnitude2<(int64_t)GESTURE_ACCEL_QUIET_MG*GESTURE_ACCEL_QUIET_MG) {
       if (s->quiet<255) s->quiet++;
     } else s->quiet=0;
+#if GESTURE_RECOVERY_ENABLED
     if (s->quiet>=GESTURE_QUIET_SAMPLES &&
         (!s->have_trigger || (uint32_t)(ms-s->last_trigger_ms)>=GESTURE_COOLDOWN_MS)) s->armed=1;
+#else
+    s->armed=1; /* No cooldown or quiet gate; still one active 200 ms candidate. */
+#endif
     if (magnitude2>=(int64_t)GESTURE_TRIGGER_MDPS*GESTURE_TRIGGER_MDPS) {
       if (s->above<2) s->above++;
     } else s->above=0;

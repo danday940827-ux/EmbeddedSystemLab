@@ -42,3 +42,13 @@ class OrReferenceTests(unittest.TestCase):
             else:
                 for row in t['rows'][16:]: row['relative_ms']+=500
             self.assertEqual(replay(t)[0],[])
+
+    def test_recovery_off_allows_continuous_candidates(self):
+        t=self.trial()
+        for r in t['rows']:
+            r['az_mg']=1000
+            r['gy_mdps']=-3955+180000
+        self.assertEqual(replay(t,directions=(-1,-1))[1],[])
+        _,candidates=replay(t,directions=(-1,-1),recovery_enabled=False)
+        self.assertGreaterEqual(len(candidates),2)
+        self.assertTrue(all(c['label']=='NONE' for c in candidates))  # direction still mandatory

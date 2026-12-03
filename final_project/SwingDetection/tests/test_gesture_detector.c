@@ -73,6 +73,34 @@ int main(int argc,char **argv) {
   step(&s,0,7990,0,0); assert(last_cancel==1 && last_cancelled==1);
   step(&s,0,1000,1140000,0); assert(last_cancel==2);
   step(&s,0,7990,1140000,0); assert(last_cancel==3);
+  #if GESTURE_RECOVERY_ENABLED
+  /* Recovery must meet BOTH the reduced quiet requirement and cooldown. */
+  Gesture_Reset(&s); clock_ms=160; step(&s,0,1000,0,0);
+  s.have_trigger=1; s.last_trigger_ms=0; s.armed=0; s.quiet=0;
+  clock_ms=180;
+  for(unsigned i=0;i<4;i++) { step(&s,0,1000,0,0); assert(!s.armed); }
+  assert(s.quiet==4); /* 240 ms: enough quiet, still inside cooldown. */
+  step(&s,0,1000,0,0); assert(s.armed); /* 260 ms, versus old 350 ms. */
+  s.armed=0; s.quiet=0;
+  for(unsigned i=0;i<3;i++) { step(&s,0,1000,0,0); assert(!s.armed); }
+  step(&s,0,1000,30000,0); assert(!s.armed && !s.quiet); /* moving wrist resets quiet */
+  for(unsigned i=0;i<3;i++) { step(&s,0,1000,0,0); assert(!s.armed); }
+  step(&s,0,1000,0,0); assert(s.armed); /* exactly four quiet samples */
+  s.armed=0; s.quiet=0;
+  step(&s,0,1300,0,0); assert(!s.armed && !s.quiet); /* acceleration also blocks recovery */
+  puts("Recovery C: 250ms onset cooldown and 4 quiet samples; gyro/acceleration motion blocks recovery");
+  #else
+  /* No quiet samples, cooldown not elapsed: still able to start a candidate. */
+  Gesture_Reset(&s); clock_ms=0; step(&s,0,1000,0,0);
+  s.have_trigger=1; s.last_trigger_ms=clock_ms; s.armed=0; s.quiet=0;
+  step(&s,0,1000,180000,0);
+  step(&s,0,1000,180000,0);
+  assert(s.capturing && s.quiet==0 && clock_ms-s.last_trigger_ms<250);
+  unsigned before=unknown;
+  for(unsigned i=0;i<30;i++) step(&s,0,1000,180000,0);
+  assert(unknown>=before+2); /* continuous motion can retrigger without quiet */
+  puts("Recovery OFF C: no quiet/cooldown gate; sustained signal retriggers after analysis window");
+  #endif
   puts("Direction C: calibrated DOWN/LEFT accepted; UP/RIGHT, uncalibrated and gyro bypass rejected; zero rotation, gap, clipping and tick wrap passed");
   return 0;
 }

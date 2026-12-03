@@ -1,4 +1,4 @@
-"""Compare the exact firmware C header with frozen Python replay on local CSVs."""
+"""Compare C with Python on local CSVs; direction variant currently disables recovery for testing."""
 import argparse
 import json
 import subprocess
@@ -14,7 +14,9 @@ def verify(executable, study, train, test, output, variant='direction-v3'):
         for trial in load_trials(folder, split):
             if variant in ('or-v2','direction-v3'):
                 from or_reference import replay as replay_or
-                expected_events, expected_candidates = replay_or(trial, config['bias_dps'], directions=(-1,1) if variant=='direction-v3' else None)
+                expected_events, expected_candidates = replay_or(trial, config['bias_dps'], directions=(-1,1) if variant=='direction-v3' else None,
+                    cooldown_ms=250 if variant=='direction-v3' else 350, quiet_samples=4 if variant=='direction-v3' else 8,
+                    recovery_enabled=variant!='direction-v3')
             else:
                 expected_events, expected_candidates = replay(trial, config['bias_dps'], config['params'])
             completed = subprocess.run([str(executable), '--replay', str(Path(folder)/f'{trial["name"]}.csv')],
