@@ -14,7 +14,7 @@ from tcp_server import parse_message
 
 class RangeProfileTests(unittest.TestCase):
     def test_config_and_diagnostic_protocol(self):
-        self.assertEqual(parse_message(b'INFO,IMU6_V1,52,8,1000'), ('sensor_info', DEFAULT_CONFIG))
+        self.assertEqual(parse_message(b'INFO,IMU6_V1,104,8,1000'), ('sensor_info', DEFAULT_CONFIG))
         self.assertEqual(parse_message(b'INFO,IMU6_V1,52,4,1000')[1][2], 4)
         self.assertEqual(parse_message(b'DIAG,5000,2,1,1,4900,3'), ('diagnostics', (5000,2,1,1,4900,3)))
         for bad in (b'DIAG,1,2,3', b'DIAG,1,2,3,4,5,4', b'INFO,IMU6_V1,52,16,1000'):

@@ -86,6 +86,8 @@ def analyze_session(folder):
             ax.grid(alpha=0.25)
             ax.legend(fontsize=8)
     fig.savefig(output/'examples.png', dpi=140)
+    from analyze_diagnostics import analyze_diagnostics
+    analyze_diagnostics(folder)
     return output
 
 

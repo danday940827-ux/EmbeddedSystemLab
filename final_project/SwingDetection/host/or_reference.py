@@ -6,7 +6,7 @@ def div0(value, divisor):
     return (abs(value)//divisor) * (-1 if value < 0 else 1)
 
 
-def replay(trial, bias_dps=(2.520, -3.955, -0.875), directions=None, cooldown_ms=350, quiet_samples=8, recovery_enabled=True):
+def replay(trial, bias_dps=(2.520, -3.955, -0.875), directions=None, cooldown_ms=350, quiet_samples=8, recovery_enabled=True, dedup_peaks=True, direction_post_onset_only=False):
     bias = [round(v*1000) for v in bias_dps]
     clip_mg=trial.get('meta',{}).get('sensor',{}).get('accel_range_g',4)*975
     gravity = None
@@ -16,12 +16,14 @@ def replay(trial, bias_dps=(2.520, -3.955, -0.875), directions=None, cooldown_ms
     quiet = ga = aa = 0
     last_trigger = -10000
     previous = None
+    last_accepted_peak = None
     events, candidates = [], []
     for row in trial['rows']:
         ms = row['relative_ms']
         a = [row[k] for k in ('ax_mg', 'ay_mg', 'az_mg')]
         raw = [row[k] for k in ('gx_mdps', 'gy_mdps', 'gz_mdps')]
         if (previous is not None and (ms-previous) & 0xFFFFFFFF > 100) or any(abs(v)>=clip_mg for v in a) or any(abs(v)>=1120000 for v in raw):
+            last_accepted_peak = None
             gravity = None
             history.clear()
             window = None
@@ -60,7 +62,7 @@ def replay(trial, bias_dps=(2.520, -3.955, -0.875), directions=None, cooldown_ms
                     for axis in range(3):
                         count=0; sign=0
                         for t,_,a in window:
-                            if t-onset>60 or abs(a[axis])<150: continue
+                            if (direction_post_onset_only and t<onset) or t-onset>60 or abs(a[axis])<150: continue
                             current=-1 if a[axis]<0 else 1
                             count=count+1 if current==sign else 1
                             sign=current
@@ -76,7 +78,12 @@ def replay(trial, bias_dps=(2.520, -3.955, -0.875), directions=None, cooldown_ms
                     else:
                         axis=1 if label=='DON' else 2
                         peak=max(window,key=lambda v:v[1][axis])[0]
-                result = dict(label=label,onset_ms=onset,output_ms=ms,peak_ms=peak,
+                duplicate_peak = bool(dedup_peaks and label != 'NONE' and peak == last_accepted_peak)
+                if duplicate_peak:
+                    label = 'NONE'
+                elif label != 'NONE':
+                    last_accepted_peak = peak
+                result = dict(duplicate_peak=duplicate_peak, label=label,onset_ms=onset,output_ms=ms,peak_ms=peak,
                               gyro_proposal=gl,accel_proposal=al,trigger_mask=source,
                               early_sign=early,proposal=proposal)
                 candidates.append(result)

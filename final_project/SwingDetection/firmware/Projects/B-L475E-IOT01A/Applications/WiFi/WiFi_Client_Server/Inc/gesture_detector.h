@@ -11,6 +11,9 @@
 #define GESTURE_PEAK_MDPS 80000L
 #define GESTURE_QUIET_MDPS 25000L
 #define GESTURE_WINDOW_MS 200U
+#ifndef GESTURE_DEDUP_PEAK_ENABLED
+#define GESTURE_DEDUP_PEAK_ENABLED 1 /* Reject an already accepted peak timestamp only. */
+#endif
 #ifndef GESTURE_RECOVERY_ENABLED
 #define GESTURE_RECOVERY_ENABLED 0 /* TEMP TEST: 1 restores cooldown + quiet recovery. */
 #endif
@@ -20,6 +23,9 @@
 #define GESTURE_PRE_SAMPLES 8U
 #define GESTURE_DIRECTION_MG 150L
 #define GESTURE_DIRECTION_EARLY_MS 60U
+#ifndef GESTURE_DIRECTION_POST_ONSET_ONLY
+#define GESTURE_DIRECTION_POST_ONSET_ONLY 0 /* Experimental: replay regressed; keep baseline by default. */
+#endif
 #define GESTURE_ACCEL_CLIP_MG 7800L
 #define GESTURE_GYRO_CLIP_MDPS 1120000L
 #define GESTURE_ACCEL_TRIGGER_MG 500L
@@ -32,7 +38,16 @@
 typedef enum {
   GESTURE_NONE=0, GESTURE_DON=1, GESTURE_KA=2, GESTURE_UNKNOWN=3
 } GestureKind;
+/* Peak diagnostic reason: 1 accepted, 2 opposite lobe, 3 lockout, 4 timeout. */
 typedef struct {
+  uint32_t onset_ms,peak_ms;
+  int32_t peak_mdps,opposite_mdps;
+  uint8_t reason,axis;
+} PeakTrace;
+
+typedef struct {
+  PeakTrace peak_traces[3];
+  uint8_t peak_trace_count;
   GestureKind kind;
   uint32_t onset_ms, decision_ms, peak_ms;
   GestureKind gyro_kind, accel_kind;
@@ -40,6 +55,8 @@ typedef struct {
   int8_t direction_sign[3];
   uint8_t cancel_reason, candidate_cancelled; /* bit 1: accel clip; bit 2: gyro clip */
   uint8_t direction_ok; /* boolean final direction gate */
+  uint8_t duplicate_peak;
+  uint8_t started, gap_cancelled; /* Telemetry only; no decision-rule changes. */
 } GestureDecision;
 typedef struct {
   int32_t history[GESTURE_PRE_SAMPLES][3], accel_history[GESTURE_PRE_SAMPLES][3], gravity_q8[3];
@@ -52,6 +69,8 @@ typedef struct {
   uint32_t accel_peak_ms[3];
   int32_t positive_peak[3];
   uint32_t peak_ms[3], onset_ms, last_trigger_ms, last_sample_ms;
+  uint32_t last_accepted_peak_ms;
+  uint8_t have_accepted_peak;
 } GestureDetector;
 
 static inline const char *Gesture_Name(GestureKind kind) {
@@ -64,7 +83,9 @@ static inline void Gesture_Reset(GestureDetector *s) {
 static inline void Gesture_Accumulate(GestureDetector *s,const int32_t *g,const int32_t *a,uint32_t ms) {
   for (unsigned axis=0;axis<3;axis++) {
     int32_t absolute=a[axis]<0 ? -a[axis] : a[axis];
-    if ((int32_t)(ms-s->onset_ms)<=(int32_t)GESTURE_DIRECTION_EARLY_MS && absolute>=GESTURE_DIRECTION_MG && s->early_count[axis]<2) {
+    int32_t direction_age=(int32_t)(ms-s->onset_ms);
+    if ((!GESTURE_DIRECTION_POST_ONSET_ONLY || direction_age>=0) &&
+        direction_age<=(int32_t)GESTURE_DIRECTION_EARLY_MS && absolute>=GESTURE_DIRECTION_MG && s->early_count[axis]<2) {
       int8_t sign=a[axis]<0 ? -1 : 1;
       if (s->early_count[axis] && sign==s->early_sign[axis]) s->early_count[axis]++;
       else { s->early_sign[axis]=sign; s->early_count[axis]=1; }
@@ -82,6 +103,7 @@ static inline GestureKind Gesture_Update(GestureDetector *s,const int16_t *accel
   memset(out,0,sizeof(*out));
   /* No candidate may bridge missing samples or clipped gyro measurements. */
   if (s->have_sample && (uint32_t)(ms-s->last_sample_ms)>100U) {
+    out->gap_cancelled=s->capturing; out->onset_ms=s->onset_ms;
     int8_t down=s->down_sign,left=s->left_sign; Gesture_Reset(s); s->down_sign=down; s->left_sign=left;
   }
   uint8_t clipping=0;
@@ -90,7 +112,7 @@ static inline GestureKind Gesture_Update(GestureDetector *s,const int16_t *accel
     if (raw[axis]>=GESTURE_GYRO_CLIP_MDPS || raw[axis]<=-GESTURE_GYRO_CLIP_MDPS) clipping|=2U;
   }
   if (clipping) {
-    out->cancel_reason=clipping;
+    out->cancel_reason=clipping; out->onset_ms=s->onset_ms;
     out->candidate_cancelled=s->capturing;
     int8_t down=s->down_sign,left=s->left_sign;
     Gesture_Reset(s); s->down_sign=down; s->left_sign=left; return GESTURE_NONE;
@@ -138,6 +160,14 @@ static inline GestureKind Gesture_Update(GestureDetector *s,const int16_t *accel
         unsigned ai=kind==GESTURE_DON ? 2U : 1U;
         peak=acc==kind ? s->accel_peak_ms[ai] : s->peak_ms[gi];
       }
+      if (kind==GESTURE_DON || kind==GESTURE_KA) {
+#if GESTURE_DEDUP_PEAK_ENABLED
+        if (s->have_accepted_peak && peak==s->last_accepted_peak_ms) {
+          kind=GESTURE_UNKNOWN; out->duplicate_peak=1;
+        } else
+#endif
+        { s->last_accepted_peak_ms=peak; s->have_accepted_peak=1; }
+      }
       out->kind=kind; out->onset_ms=s->onset_ms; out->decision_ms=ms; out->peak_ms=peak;
       for (unsigned axis=0;axis<3;axis++) out->direction_sign[axis]=s->early_count[axis]>=2 ? s->early_sign[axis] : 0;
       out->direction_ok=direction_ok;
@@ -164,6 +194,7 @@ static inline GestureKind Gesture_Update(GestureDetector *s,const int16_t *accel
     if (s->armed && (s->above>=2 || s->accel_above>=2)) {
       s->trigger_mask=(s->above>=2 ? 1U : 0U)|(s->accel_above>=2 ? 2U : 0U);
       s->onset_ms=s->last_trigger_ms=ms; s->have_trigger=s->capturing=1;
+      out->started=1; out->onset_ms=ms; out->trigger_mask=s->trigger_mask;
       s->armed=s->quiet=s->above=s->accel_above=0;
       memset(s->early_count,0,sizeof(s->early_count));
       memset(s->early_sign,0,sizeof(s->early_sign));

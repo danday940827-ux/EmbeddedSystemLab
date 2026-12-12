@@ -527,7 +527,9 @@ class App:
                         self.motion_log.delete(100, 'end')
             elif kind == 'classifier_info':
                 self.detector_version = value
-                if value in ('TAIKO_DIRECTION_V3','TAIKO_DIRECTION_V4'):
+                if value == 'TAIKO_PEAK_V1':
+                    self.detector_text.set('峰值實驗 V1：+GY=DON／+GZ=KA · 板面朝上、USB 向左 · 不使用舊方向校正')
+                elif value in ('TAIKO_DIRECTION_V3','TAIKO_DIRECTION_V4'):
                     self.detector_text.set('板端方向限制 ' + ('V4（±8 g）' if value.endswith('V4') else 'V3（±4 g）') + '：DON 下揮／KA 左揮 · 可沿用已存校正')
                     self.query_direction()
                 else:

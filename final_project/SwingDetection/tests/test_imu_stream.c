@@ -4,7 +4,7 @@
 #include "swing_stream.h"
 static uint8_t regs[256], overrun, pattern;
 static uint32_t tick;
-static int16_t fifo[1200];
+static int16_t fifo[2400];
 static unsigned words, pos, calls, dons, kas;
 uint32_t HAL_GetTick(void) { return tick; }
 void HAL_Delay(uint32_t ms) { tick+=ms; }
@@ -26,7 +26,7 @@ int SENSOR_IO_ReadMultiple(uint8_t addr,uint8_t reg,uint8_t *data,uint16_t n) {
 }
 static void sample(uint32_t seq,uint32_t ms,const int16_t *acc,const int32_t *gyro,const GestureDecision *decision,uint32_t id) {
   if (calls==0) {
-    assert(seq==0 && ms==138 && decision->kind==GESTURE_NONE && id==0);
+    assert(seq==0 && ms==119 && decision->kind==GESTURE_NONE && id==0);
     assert(gyro[0]==3500 && gyro[1]==-7000 && gyro[2]==10500);
   }
   if (decision->kind==GESTURE_DON) { dons++; assert(id==1); }
@@ -43,18 +43,19 @@ static void frames(int16_t gy,int16_t gz,unsigned n) {
 int main(void) {
   SwingStream_SetDirections(1,1);
   assert(SwingStream_Init());
-  assert(regs[0x10]==0x3C && regs[0x11]==0x38 && regs[0x08]==9 && regs[0x0A]==0x1E);
+  assert(regs[0x10]==0x4C && regs[0x11]==0x48 && regs[0x08]==9 && regs[0x0A]==0x26);
   const int16_t pair[6]={100,-200,300,4099,-4099,0};
   memcpy(fifo,pair,sizeof(pair)); memcpy(fifo+6,pair,sizeof(pair)); words=12;
   assert(SwingStream_Poll(sample)==2 && calls==1); /* first pair discarded */
   assert(SwingStream_Poll(sample)==0);
   words=pos=0;
-  frames(0,0,12); frames(5000,0,12); frames(0,0,45);
-  frames(0,5000,16); frames(0,0,40);
-  assert(SwingStream_Poll(sample)==125 && dons==1 && kas==1 && calls==126);
+  frames(0,0,24); frames(5000,0,12); frames(0,0,90);
+  frames(0,5000,16); frames(0,0,80);
+  assert(SwingStream_Poll(sample)==222 && dons==1 && kas==1 && calls==223);
   overrun=0x40;
-  assert(SwingStream_Poll(sample)==-2 && calls==126);
+  assert(SwingStream_Poll(sample)==-2 && calls==223);
   words=6; pos=0; pattern=3;
-  assert(SwingStream_Poll(sample)==-2 && calls==126);
+  assert(SwingStream_Poll(sample)==-2 && calls==223);
   puts("IMU stream: units, ordering, DON/KA callbacks and IDs, startup discard, overflow/alignment reset passed");
+  return 0;
 }

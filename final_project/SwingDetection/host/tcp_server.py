@@ -26,8 +26,55 @@ def uint32(text):
 
 
 def parse_message(line):
+    if line.startswith(b'PEAK_CONFIG,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) != 10:
+            raise ValueError('Invalid peak configuration')
+        values = tuple(uint32(v) for v in fields[1:])
+        if values != (1,104,90000,40000,400,3,2,80,55):
+            raise ValueError('Unsupported peak configuration')
+        keys = ('version','sample_rate_hz','start_mdps','drop_mdps','lookback_ms',
+                'ratio_num','ratio_den','lockout_ms','dominance_percent')
+        return 'trace_config', dict(detector='TAIKO_PEAK_V1', **dict(zip(keys, values)))
+    if line.startswith(b'PEAK_TRACE,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) != 8:
+            raise ValueError('Invalid peak trace')
+        ms, onset, peak, axis, reason, height, opposite = (uint32(v) for v in fields[1:])
+        if axis not in (1,2) or reason not in (1,2,3,4) or max(height,opposite)>2300000:
+            raise ValueError('Invalid peak trace values')
+        kind = axis if reason == 1 else 3
+        return 'candidate_trace', dict(detector='TAIKO_PEAK_V1',board_ms=ms,stage=2,
+            onset_ms=onset,decision_ms=ms,peak_ms=peak,kind=kind,gyro_kind=axis,
+            accel_kind=0,trigger_mask=1,early_y=0,early_z=0,direction_ok=int(reason==1),
+            clip_reason=0,candidate_cancelled=0,gap_cancelled=0,duplicate_peak=0,
+            peak_reason=reason,peak_mdps=height,opposite_mdps=opposite,axis=axis)
+    if line.startswith(b'TRACE_CONFIG,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) not in (5, 6, 7) or fields[1] != '1':
+            raise ValueError('Invalid trace configuration')
+        values = tuple(uint32(v) for v in fields[1:])
+        if values[1] not in (52, 104) or values[2] != 200 or values[3] not in (0, 1) or (len(values) >= 5 and any(v not in (0, 1) for v in values[4:])):
+            raise ValueError('Unsupported trace configuration')
+        return 'trace_config', values
+    if line.startswith(b'TRACE,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) not in (16, 17):
+            raise ValueError('Invalid candidate trace')
+        keys = ('board_ms', 'stage', 'onset_ms', 'decision_ms', 'peak_ms',
+                'kind', 'gyro_kind', 'accel_kind', 'trigger_mask', 'early_y', 'early_z',
+                'direction_ok', 'clip_reason', 'candidate_cancelled', 'gap_cancelled')
+        values = [int(v) if i in (9, 10) else uint32(v) for i, v in enumerate(fields[1:])]
+        if (values[1] not in (1, 2, 3) or any(v not in range(4) for v in values[5:9])
+                or any(v not in (-1, 0, 1) for v in values[9:11])
+                or values[11] not in (0, 1) or values[12] not in range(4)
+                or any(v not in (0, 1) for v in values[13:])):
+            raise ValueError('Invalid candidate trace fields')
+        result = dict(zip(keys, values))
+        result['duplicate_peak'] = values[15] if len(values) == 16 else 0
+        return 'candidate_trace', result
     if line.startswith(b'CLASSIFIER,'):
-        if line.strip() not in (b'CLASSIFIER,TAIKO_GYRO_V1', b'CLASSIFIER,TAIKO_OR_V2', b'CLASSIFIER,TAIKO_DIRECTION_V3', b'CLASSIFIER,TAIKO_DIRECTION_V4'):
+        if line.strip() not in (b'CLASSIFIER,TAIKO_GYRO_V1', b'CLASSIFIER,TAIKO_OR_V2', b'CLASSIFIER,TAIKO_DIRECTION_V3', b'CLASSIFIER,TAIKO_DIRECTION_V4', b'CLASSIFIER,TAIKO_PEAK_V1'):
             raise ValueError('Unknown gesture classifier')
         return 'classifier_info', line.decode('ascii').strip().split(',')[1]
     if line.startswith(b'DIRECTION,'):
@@ -107,7 +154,7 @@ def receive(conn):
             if kind in ('motion', 'swing', 'don', 'ka'):
                 print(f'{kind.upper()}: event={value[0]} board_time={value[1]} ms', flush=True)
                 continue
-            if kind in ('mode_ack', 'command_error', 'board_status', 'sensor_info', 'imu', 'classifier_info', 'gesture_counts', 'direction_status', 'direction_ack', 'diagnostics'):
+            if kind in ('mode_ack', 'command_error', 'board_status', 'sensor_info', 'imu', 'classifier_info', 'gesture_counts', 'direction_status', 'direction_ack', 'diagnostics', 'trace_config', 'candidate_trace'):
                 print(f'{kind.upper()}: {value}', flush=True)
                 continue
             seq, ms, x, y, z = value

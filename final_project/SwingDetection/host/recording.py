@@ -21,6 +21,10 @@ class Recorder:
         self.session = datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ_') + uuid.uuid4().hex[:8]
         self.folder = self.base_dir / self.session
         self.lock = threading.RLock()
+        self.classifier = None
+        self.trace_config = None
+        self.direction_signs = None
+        self.trace_rows = []
         self.info = None
         self.mode = None
         self.latest = None
@@ -40,11 +44,12 @@ class Recorder:
             return dict(state=self.state, number=self.number, samples=len(self.rows),
                         folder=str(self.folder), result=self.last_result, error=self.error,
                         fresh=time.monotonic() - self.latest_rx < 1, info=self.info, mode=self.mode,
+                        trace_config=self.trace_config,
                         elapsed=self.rows[-1][2]/1000 if self.rows else 0,
                         counts={label: sum(r['label'] == label and r['quality_ok'] and not r['excluded']
                                            for r in self.results.values()) for label in LABELS})
 
-    def begin(self, label, split='train', grip='', duration=3.0):
+    def begin(self, label, split='train', grip='', duration=3.0, experiment='single', expected_sequence=None, notes=''):
         with self.lock:
             if self.state in ('recording', 'save_error'):
                 raise ValueError('請先完成或重試儲存上一筆')
@@ -57,16 +62,24 @@ class Recorder:
                 lag = (estimate - self.latest[1]) & 0xFFFFFFFF
                 if 500 < lag < 0x80000000:
                     raise ValueError('資料仍在追趕板端時間，請等 2 秒再試')
+            sequence = list(expected_sequence) if expected_sequence is not None else ([label] if label in ('DON', 'KA') else [])
+            if label in ('DON', 'KA') and sequence != [label]:
+                raise ValueError('單擊標籤與預期序列不符')
+            if any(v not in ('DON', 'KA') for v in sequence) or len(sequence) > 8:
+                raise ValueError('預期序列僅支援最多 8 次 DON／KA')
             self.folder.mkdir(parents=True, exist_ok=True)
             self.number += 1
             self.meta = dict(schema='taiko_trial_v1', session=self.session, trial=self.number,
                              label=label, split=split, hand='right', grip=grip.strip(),
+                             experiment=experiment, expected_sequence=sequence, expected_hit_count=len(sequence), notes=notes.strip(),
+                             trace_config=self.trace_config, classifier=self.classifier, direction_signs=self.direction_signs,
                              duration_requested_s=duration, sensor=dict(zip(
                                  ('schema', 'sample_rate_hz', 'accel_range_g', 'gyro_range_dps'), self.info)),
                              started_utc=datetime.now(timezone.utc).isoformat(),
                              boundary='First IMU received after begin; completion uses board sample time',
                              status_before=self.board_status, excluded=False)
             self.rows = []
+            self.trace_rows = []
             self.previous = None
             self.flags = set()
             self.armed_at = time.monotonic()
@@ -77,7 +90,20 @@ class Recorder:
     def ingest(self, kind, value):
         """Call before queuing GUI notifications, from the TCP receive thread."""
         with self.lock:
-            if kind == 'sensor_info':
+            if kind == 'classifier_info':
+                self.classifier = value
+            elif kind == 'trace_config':
+                self.trace_config = value
+            elif kind in ('direction_status', 'direction_ack'):
+                signs = tuple(value[-2:])
+                if self.state == 'recording' and self.direction_signs != signs:
+                    self.finish('direction_changed')
+                self.direction_signs = signs
+            elif kind == 'candidate_trace' and self.state == 'recording':
+                row = dict(value)
+                row['host_rx_monotonic_ns'] = time.monotonic_ns()
+                self.trace_rows.append(row)
+            elif kind == 'sensor_info':
                 if self.state == 'recording' and value != self.info:
                     self.finish('sensor_changed')
                 self.info = value
@@ -100,6 +126,7 @@ class Recorder:
                     self.finish('connection_changed')
                 self.info = self.mode = self.latest = self.board_status = None
                 self.latest_rx = 0
+                self.trace_config = self.direction_signs = self.classifier = None
             elif kind == 'invalid' and self.state == 'recording':
                 self.flags.add('invalid_message')
             elif kind == 'sample' and self.state == 'recording':
@@ -120,7 +147,7 @@ class Recorder:
                         return
                     if seq != (old_seq + 1) & 0xFFFFFFFF:
                         self.flags.add('sequence_gap')
-                    if not 10 <= delta <= 40:
+                    if not 10 * 52 / self.info[1] <= delta <= 40 * 52 / self.info[1]:
                         self.flags.add('sample_interval')
                 if max(map(abs, axes[:3])) >= accel_clip_mg(self.info):
                     self.flags.add('accel_clipping')
@@ -137,7 +164,7 @@ class Recorder:
                 return
             if reason:
                 self.flags.add(reason)
-            if len(self.rows) < self.meta['duration_requested_s'] * CONFIG[1] * 0.9:
+            if len(self.rows) < self.meta['duration_requested_s'] * self.meta['sensor']['sample_rate_hz'] * 0.9:
                 self.flags.add('too_few_samples')
             host_duration = time.monotonic() - self.armed_at
             if not reason and host_duration < self.meta['duration_requested_s'] * 0.7:
@@ -152,6 +179,14 @@ class Recorder:
                 median = statistics.median(intervals)
                 self.meta['median_board_interval_ms'] = median
                 self.meta['observed_sample_rate_hz'] = (len(self.rows)-1)*1000/self.rows[-1][2] if self.rows[-1][2] else 0
+            traces = []
+            for item in self.trace_rows:
+                relative = (item['board_ms'] - self.first_ms) & 0xFFFFFFFF if self.first_ms is not None else None
+                if relative is not None and relative <= self.rows[-1][2]:
+                    item = dict(item, relative_ms=relative)
+                    traces.append(item)
+            self.meta['candidate_traces'] = traces
+            self.meta['diagnostics_available'] = self.trace_config is not None
             self._save()
 
     def _save(self):

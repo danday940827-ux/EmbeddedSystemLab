@@ -23,7 +23,7 @@ class RecordingTests(unittest.TestCase):
         self.temp.cleanup()
 
     def ready(self):
-        self.rec.ingest('sensor_info', CONFIG)
+        self.rec.ingest('sensor_info', ('IMU6_V1', 52, 8, 1000))
         self.rec.ingest('mode_ack', (1, 'DEBUG'))
         self.rec.ingest('imu', (0, 900, 0, 0, 1000, 0, 0, 0))
 
@@ -32,6 +32,18 @@ class RecordingTests(unittest.TestCase):
         for i in range(157):
             with patch('recording.time.monotonic', return_value=start+i/52):
                 self.rec.ingest('imu', (i+1, 1000+i*1000//52, 100, -200, 1000, 3500, -7000, 10500))
+
+    def test_104hz_recording_quality(self):
+        self.rec.ingest('sensor_info', ('IMU6_V1', 104, 8, 1000))
+        self.rec.begin('DON')
+        start = self.rec.armed_at
+        for i in range(313):
+            with patch('recording.time.monotonic', return_value=start+i/104):
+                self.rec.ingest('imu', (i+1, 1000+i*1000//104, 0, 0, 1000, 0, 0, 0))
+        result = self.rec.snapshot()['result']
+        self.assertTrue(result['quality_ok'], result['flags'])
+        meta = json.loads(Path(result['path']).with_suffix('.json').read_text())
+        self.assertAlmostEqual(meta['observed_sample_rate_hz'], 104)
 
     def test_csv_metadata_count_and_exclusion(self):
         self.rec.begin('DON', 'train', 'right hand grip A')

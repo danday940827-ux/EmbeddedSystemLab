@@ -31,8 +31,9 @@
 
 /* Update SSID and PASSWORD with own Access point settings */
 #include "wifi_config_local.h"
+#include "detector_config.h"
 
-uint8_t RemoteIP[] = {10,108,123,47};
+uint8_t RemoteIP[] = {192,168,0,155};
 #define RemotePORT	8002
 
 #define WIFI_WRITE_TIMEOUT 200
@@ -81,7 +82,7 @@ static int SendLine(const char *line, uint16_t length)
 
 /* Main-context queues: drop oldest DATA when offline; retain EVENT for retry.
  * No sensor bus or Wi-Fi calls in interrupt context. */
-typedef struct { uint32_t seq, ms; int16_t xyz[3]; int32_t gyro[3]; } Sample;
+typedef struct { uint32_t seq, ms; int16_t xyz[3]; int32_t gyro[3]; GestureDecision trace; } Sample;
 typedef struct { uint32_t id, ms; GestureKind kind; } Event;
 static Sample samples[256];
 static Event events[64];
@@ -105,7 +106,7 @@ static void QueueSample(uint32_t seq,uint32_t ms,const int16_t *xyz,const int32_
   }
   if (stream_mode==MODE_DEBUG) {
   if (sn==256) { sr=(sr+1)%256; sn--; data_dropped++; }
-  samples[sw]=(Sample){seq,ms,{xyz[0],xyz[1],xyz[2]},{gyro[0],gyro[1],gyro[2]}};
+  samples[sw]=(Sample){seq,ms,{xyz[0],xyz[1],xyz[2]},{gyro[0],gyro[1],gyro[2]},*decision};
   sw=(sw+1)%256; sn++;
   }
   GestureKind kind=decision->kind;
@@ -155,11 +156,33 @@ static int FlushQueues(void) {
   }
   while (take<sn && take<16) {
     Sample *s=&samples[(sr+take)%256];
-    int len=snprintf(batch+n,sizeof(batch)-n,"IMU,%lu,%lu,%d,%d,%d,%ld,%ld,%ld\n",
+    GestureDecision *d=&s->trace;
+    char line[640]; unsigned used=0;
+    for (unsigned j=0;j<d->peak_trace_count;j++) {
+      PeakTrace *t=&d->peak_traces[j];
+      int count=snprintf(line+used,sizeof(line)-used,"PEAK_TRACE,%lu,%lu,%lu,%u,%u,%ld,%ld\n",
+        (unsigned long)s->ms,(unsigned long)t->onset_ms,(unsigned long)t->peak_ms,
+        (unsigned)t->axis,(unsigned)t->reason,(long)t->peak_mdps,(long)t->opposite_mdps);
+      if (count<=0 || count>=(int)(sizeof(line)-used)) return 0;
+      used+=(unsigned)count;
+    }
+    if (!d->peak_trace_count && (d->started || d->kind || d->cancel_reason || d->gap_cancelled)) {
+      int count=snprintf(line,sizeof(line),"TRACE,%lu,%u,%lu,%lu,%lu,%u,%u,%u,%u,%d,%d,%u,%u,%u,%u,%u\n",
+        (unsigned long)s->ms,(unsigned)(d->started ? 1 : d->kind ? 2 : 3),
+        (unsigned long)d->onset_ms,(unsigned long)d->decision_ms,(unsigned long)d->peak_ms,
+        (unsigned)d->kind,(unsigned)d->gyro_kind,(unsigned)d->accel_kind,(unsigned)d->trigger_mask,
+        (int)d->direction_sign[1],(int)d->direction_sign[2],(unsigned)d->direction_ok,
+        (unsigned)d->cancel_reason,(unsigned)d->candidate_cancelled,(unsigned)d->gap_cancelled,(unsigned)d->duplicate_peak);
+      if (count<=0 || count>=(int)sizeof(line)) return 0;
+      used=(unsigned)count;
+    }
+    int len=snprintf(line+used,sizeof(line)-used,"IMU,%lu,%lu,%d,%d,%d,%ld,%ld,%ld\n",
       (unsigned long)s->seq,(unsigned long)s->ms,s->xyz[0],s->xyz[1],s->xyz[2],
       (long)s->gyro[0],(long)s->gyro[1],(long)s->gyro[2]);
-    if (len<=0 || (unsigned)len>=sizeof(batch)-n) break;
-    n+=(unsigned)len; take++;
+    if (len<=0 || (unsigned)len>=sizeof(line)-used) return 0;
+    used+=(unsigned)len;
+    if (used>=sizeof(batch)-n) break;
+    memcpy(batch+n,line,used); n+=used; take++;
   }
   if (n && !SendLine(batch,(uint16_t)n)) return 0;
   sr=(sr+take)%256; sn-=take;
@@ -302,8 +325,10 @@ int main(void)
     TERMOUT("FIFO ERROR: reset to retry.\r\n");
     while (1) HAL_Delay(500);
   }
-#if GESTURE_RECOVERY_ENABLED
-  TERMOUT("GESTURE READY: DON/KA, IMU6 52Hz +/-8g +/-1000dps; trigger=500mg OR 90dps window=200ms cooldown=250ms quiet=4samples\r\n");
+#if SWING_USE_PEAK_V1
+  TERMOUT("GESTURE READY: PEAK_V1 IMU6 104Hz start=90dps drop=40dps ratio=1.5 lockout=80ms; fixed +GY=DON +GZ=KA\r\n");
+#elif GESTURE_RECOVERY_ENABLED
+  TERMOUT("GESTURE READY: DON/KA, IMU6 104Hz +/-8g +/-1000dps; trigger=500mg OR 90dps window=200ms cooldown=250ms quiet=4samples\r\n");
 #else
   TERMOUT("GESTURE READY: TEMP TEST recovery=OFF (cooldown OFF, quiet OFF); window=200ms, direction/classification ON\r\n");
 #endif
@@ -321,7 +346,16 @@ int main(void)
       last_command_poll=HAL_GetTick()-100U;
       last_heartbeat=HAL_GetTick()-2000U;
       BSP_LED_Off(LED2);
-      const char info[]="INFO,IMU6_V1,52,8,1000\nCLASSIFIER,TAIKO_DIRECTION_V4\n";
+#if SWING_USE_PEAK_V1
+      const char info[]="INFO,IMU6_V1,104,8,1000\nCLASSIFIER,TAIKO_PEAK_V1\nPEAK_CONFIG,1,104,90000,40000,400,3,2,80,55\n";
+#else
+      const char info[]="INFO,IMU6_V1,104,8,1000\nCLASSIFIER,TAIKO_DIRECTION_V4\nTRACE_CONFIG,1,104,200,0,1,"
+#if GESTURE_DIRECTION_POST_ONSET_ONLY
+        "1\n";
+#else
+        "0\n";
+#endif
+#endif
       if (SendLine(info,(uint16_t)(sizeof(info)-1))) {
         while (1) {
         ServiceSamples();
