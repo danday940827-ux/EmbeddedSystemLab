@@ -73,7 +73,7 @@ class Config:
     visual_offset_ms: float = 0.0  # notes, bar lines and ripples are drawn this much later; never moves judging
     key_offset_ms: float = 0.0
     board_offset_ms: dict[Align, float] = field(default_factory=lambda: {Align.RECEIVE: 230.0, Align.BOARD_CLOCK: 0.0})
-    align: Align = Align.BOARD_CLOCK
+    align: Align = Align.RECEIVE  # v1.0 validated path; board-clock sync remains experimental
     board_grace_ms: float = 400.0
     port: int = 8002
 
@@ -130,6 +130,12 @@ def load_config(path: Path) -> Config:
             except (TypeError, ValueError, AttributeError):
                 print(f'{path.name}: ignoring bad {key} {data[key]!r}')
     config = Config(**values)
+    offsets = dict(config.board_offset_ms)
+    for align, value in offsets.items():
+        if not math.isfinite(value) or abs(value) > 1000:
+            print(f'{path.name}: ignoring implausible {align.value} calibration {value}; recalibrate with C')
+            offsets[align] = Config().board_offset_ms[align]
+    config = dataclasses.replace(config, board_offset_ms=offsets)
     print(f'{path.name}: {config_json(config)}')
     return config
 
@@ -624,8 +630,8 @@ CAL_SOURCES = {  # name, columns (the first counts the source's hits), ripple co
     'key': ('鍵盤', (KEY,), AMBER),
     'board': ('板子', tuple(Align), (90, 190, 250)),
 }
-CAL_LEGEND = (('白圈＝節拍聲', CLICK_RIPPLE), ('橘圈＝你用鍵盤打的', CAL_SOURCES['key'][2]),
-              ('藍圈＝你用板子揮的', CAL_SOURCES['board'][2]))
+CAL_LEGEND = (('白圈＝節拍聲', CLICK_RIPPLE), ('橘圈＝鍵盤打擊', CAL_SOURCES['key'][2]),
+              ('藍圈＝收到板子打擊', CAL_SOURCES['board'][2]))
 
 
 def offset_text(dt_ms: float) -> str:
@@ -643,6 +649,7 @@ def draw_ripple(surface, age_ms, color):
 class CalibrationScene:
     """打擊延遲校正: hit along with a metronome that runs until both sources have CAL_HITS hits, or Esc. A ring ripples
     from the drum at each click and at each hit's song time, so a late hit's ring trails inside its click's.
+    Board receipt feedback is immediate; numerical calibration still uses event times.
     A source saves its trimmed mean raw offset the moment it is done."""
 
     def __init__(self, game: Game, clock=time.perf_counter):
@@ -654,6 +661,12 @@ class CalibrationScene:
         self.stopped_ms: float | None = None  # song time the metronome stopped at
         self.hits: list[tuple[float, str]] = []  # (song ms, source) of every hit, for its ripple
         self.label = (-math.inf, '', WHITE)  # (when, text, color) of the last hit that landed on a click
+        # A corrupt old receive offset must not move calibration several beats into the future.
+        self.cal_offsets = dict(game.config.board_offset_ms)
+        for align, value in self.cal_offsets.items():
+            if not math.isfinite(value) or abs(value) > 1000:
+                self.cal_offsets[align] = Config().board_offset_ms[align]
+        self.feedback = {Kind.DON: -math.inf, Kind.KA: -math.inf}
 
     def on_key(self, key):
         if key in (pygame.K_ESCAPE, pygame.K_SPACE):
@@ -666,11 +679,11 @@ class CalibrationScene:
             self.hit('key', {KEY: now}, corrected, corrected, now)
         return self
 
-    def hit(self, source, raw_ms, corrected_ms, shown_ms, now_ms):
-        """corrected_ms picks the click and raw_ms is recorded on it. The ripple and the label use shown_ms: the
-        hit under today's offsets and, from the board, the active alignment."""
+    def hit(self, source, raw_ms, corrected_ms, shown_ms, now_ms, feedback_ms=None):
+        """corrected_ms picks the click and raw_ms is recorded on it. shown_ms is the
+        numerical error; optional feedback_ms keeps board receipt feedback immediate."""
         _, columns, color = CAL_SOURCES[source]
-        self.hits.append((shown_ms, source))
+        self.hits.append((shown_ms if feedback_ms is None else feedback_ms, source))
         click = self.cal.add(raw_ms, corrected_ms)
         if click is None:
             return
@@ -689,9 +702,12 @@ class CalibrationScene:
         origin, config = self.clock.origin_ms, self.game.config
         for board_hit in board_hits:
             # No hit sound for board swings here: hearing it ~250 ms late would pull the player off the beat.
-            times = board_song_ms(board_hit, origin, config.board_offset_ms)
+            times = board_song_ms(board_hit, origin, self.cal_offsets)
+            # Receipt feedback is independent of historical judging/calibration timestamps.
+            self.feedback[board_hit.kind] = now
             self.hit('board', board_song_ms(board_hit, origin, dict.fromkeys(Align, 0.0)),
-                     pick(times, Align.BOARD_CLOCK)[0], pick(times, config.align)[0], now)
+                     pick(times, Align.BOARD_CLOCK)[0], pick(times, config.align)[0], now,
+                     feedback_ms=now - config.visual_offset_ms)
         self.draw(surface, now)
         return self
 
@@ -718,7 +734,7 @@ class CalibrationScene:
                 draw_ripple(surface, seen_ms - click * CAL_BEAT_MS, CLICK_RIPPLE)
         for t, source in self.hits:
             draw_ripple(surface, seen_ms - t, CAL_SOURCES[source][2])
-        draw_drum(surface, CAL_CENTER, dict.fromkeys(Kind, -math.inf), now_ms)
+        draw_drum(surface, CAL_CENTER, self.feedback, now_ms)
         draw_text(surface, '聽節拍聲，在響的時候打', 40, WHITE, (CAL_CENTER[0], 146), 'midtop')
 
         x = CAL_TEXT_X

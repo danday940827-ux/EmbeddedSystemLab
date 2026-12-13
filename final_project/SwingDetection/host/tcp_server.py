@@ -31,7 +31,8 @@ def parse_message(line):
         if len(fields) != 10:
             raise ValueError('Invalid peak configuration')
         values = tuple(uint32(v) for v in fields[1:])
-        if values != (1,104,90000,40000,400,3,2,80,55):
+        if values not in ((1,104,90000,40000,400,3,2,80,55),
+                          (1,104,90000,40000,400,1,1,80,55)):
             raise ValueError('Unsupported peak configuration')
         keys = ('version','sample_rate_hz','start_mdps','drop_mdps','lookback_ms',
                 'ratio_num','ratio_den','lockout_ms','dominance_percent')

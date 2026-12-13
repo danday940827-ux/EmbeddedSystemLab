@@ -347,7 +347,11 @@ int main(void)
       last_heartbeat=HAL_GetTick()-2000U;
       BSP_LED_Off(LED2);
 #if SWING_USE_PEAK_V1
-      const char info[]="INFO,IMU6_V1,104,8,1000\nCLASSIFIER,TAIKO_PEAK_V1\nPEAK_CONFIG,1,104,90000,40000,400,3,2,80,55\n";
+      char info[160];
+      snprintf(info,sizeof(info),
+        "INFO,IMU6_V1,104,8,1000\nCLASSIFIER,TAIKO_PEAK_V1\n"
+        "PEAK_CONFIG,1,104,90000,40000,400,%u,%u,80,55\n",
+        (unsigned)SWING_PEAK_RATIO_NUM,(unsigned)SWING_PEAK_RATIO_DEN);
 #else
       const char info[]="INFO,IMU6_V1,104,8,1000\nCLASSIFIER,TAIKO_DIRECTION_V4\nTRACE_CONFIG,1,104,200,0,1,"
 #if GESTURE_DIRECTION_POST_ONSET_ONLY
@@ -356,7 +360,7 @@ int main(void)
         "0\n";
 #endif
 #endif
-      if (SendLine(info,(uint16_t)(sizeof(info)-1))) {
+      if (SendLine(info,(uint16_t)strlen(info))) {
         while (1) {
         ServiceSamples();
         if (!PollCommands()) break;

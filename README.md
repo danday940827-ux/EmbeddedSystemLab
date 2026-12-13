@@ -18,4 +18,4 @@ homeworks
 
 ## Final Project
 
-- [SwingDetection — 空中 DON／KA 手勢辨識](final_project/SwingDetection/README.md)：六軸 FIFO、加速度 OR 角速度分類、下揮／左揮方向限制、±8 g 大動作偵測、GUI 校正保存與模式切換；V4 已上板確認大動作辨識，連打調校待實作。另見 [更新紀錄](final_project/SwingDetection/CHANGELOG.md)。
+- [SwingDetection — 空中 DON／KA 手勢辨識](final_project/README.md)：104 Hz 六軸 FIFO、板端 Peak V1 陀螺儀峰值分類、Wi-Fi／TCP、調校 GUI 與太鼓遊戲；**v1.0 第一階段完成版**，正反峰比 1.0／RECEIVE，使用者實測 Demo 40/40、Ninja Adventure 46/46 全良；見 [完成紀錄](final_project/SwingDetection/docs/current/V1_0_RELEASE.md)。一般搬動誤觸與板子時間同步仍為已知限制。另見 [檔案／版本對照](final_project/SwingDetection/PROJECT_LAYOUT.md) 與 [更新紀錄](final_project/SwingDetection/CHANGELOG.md)。

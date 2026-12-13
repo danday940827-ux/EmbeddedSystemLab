@@ -1,3 +1,5 @@
+> 歷史文件：本文保留當時版本；最新版操作請見 [現行 README](../../README.md)。文內門檻、校正與延遲不可直接套用 Peak V1。
+
 # DON／KA 板端辨識 — OR V2（歷史紀錄）
 
 最新方向限制 V3 請見 [DIRECTION_GUIDE.md](DIRECTION_GUIDE.md)。V3 需先做下揮／左揮校正，不沿用本頁舊版辨識率。

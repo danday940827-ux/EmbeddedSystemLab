@@ -21,7 +21,7 @@ import taiko_game as game
 import taiko_sound
 from direction_profile import save_profile
 from taiko_board import BoardLink, host_ms
-from taiko_core import CAL_BEAT_MS, CAL_HITS, Align, Grade, Hit, Kind, Judge, parse_tja
+from taiko_core import CAL_BEAT_MS, CAL_HITS, Align, BoardHit, Grade, Hit, Kind, Judge, parse_tja
 
 FRAME_MS = 1000 / 60
 SHOTS = os.environ.get('TAIKO_SCREENSHOT_DIR')
@@ -41,7 +41,7 @@ def save(surface, name):
 
 def make_game(directory: Path, config=None, entries=None) -> game.Game:
     link = BoardLink(0, profile_path=directory / 'direction_settings.json', host='127.0.0.1')
-    return game.Game(game.load_entries(game.CHARTS) if entries is None else entries, config or game.Config(), link,
+    return game.Game(game.load_entries(game.CHARTS) if entries is None else entries, config or game.Config(align=Align.BOARD_CLOCK), link,
                      config_path=directory / 'taiko_local.json', log_dir=directory / 'taiko_logs')
 
 
@@ -98,11 +98,19 @@ class PlayTests(TempDirTest):
 
 
 class ConfigTests(TempDirTest):
+    def test_implausible_receive_offset_is_ignored_without_rewriting_file(self):
+        path = self.dir / 'taiko_local.json'
+        original = json.dumps({'board_offset_ms': {'RECEIVE': -2182, 'BOARD_CLOCK': 184}})
+        path.write_text(original, encoding='utf-8')
+        config = game.load_config(path)
+        self.assertEqual(config.board_offset_ms, {Align.RECEIVE: 230, Align.BOARD_CLOCK: 184})
+        self.assertEqual(path.read_text(encoding='utf-8'), original)
+
     def test_defaults(self):
         config = game.load_config(self.dir / 'missing.json')
         self.assertEqual(config, game.Config())
         self.assertEqual((config.visual_offset_ms, config.key_offset_ms, config.align, config.board_grace_ms, config.port),
-                         (0, 0, Align.BOARD_CLOCK, 400, 8002))
+                         (0, 0, Align.RECEIVE, 400, 8002))
         self.assertEqual(config.board_offset_ms, {Align.RECEIVE: 230, Align.BOARD_CLOCK: 0})
 
     def test_older_files_keep_working_without_audio_offset(self):
@@ -229,6 +237,29 @@ class ResetTests(TempDirTest):
 
 
 class CalibrationSceneTests(TimelineTest):
+    def test_future_mapped_swing_has_immediate_receipt_feedback(self):
+        g = make_game(self.dir, config=game.Config(board_offset_ms={Align.RECEIVE: -2182, Align.BOARD_CLOCK: 184}), entries=[])
+        clock = FakeClock()
+        scene = game.CalibrationScene(g, clock)
+        clock.t += 3
+        hit = BoardHit(game.Kind.DON, 1, 5000,
+                            {Align.RECEIVE: clock()*1000, Align.BOARD_CLOCK: clock()*1000+2370})
+        scene.frame(self.surface, [hit])
+        self.assertEqual(scene.hits[-1], (scene.clock.now_ms(), 'board'))
+        self.assertEqual(scene.feedback[game.Kind.DON], scene.clock.now_ms())
+        self.assertEqual(scene.cal_offsets[Align.RECEIVE], game.Config().board_offset_ms[Align.RECEIVE])
+
+    def test_future_board_clock_cannot_save_a_negative_two_second_offset(self):
+        g = make_game(self.dir, config=game.Config(board_offset_ms={Align.RECEIVE: -2182, Align.BOARD_CLOCK: 184}), entries=[])
+        clock = FakeClock()
+        scene = game.CalibrationScene(g, clock)
+        self.sync_clocks(g, clock)
+        actions = [(self.click(2+i)+50, self.swing('don', i+1, self.click(2+i)+2370)) for i in range(8)]
+        self.run_scene(g, clock, scene, actions, self.click(11))
+        self.assertEqual(g.config.board_offset_ms[Align.RECEIVE], 50)
+        self.assertEqual(g.config.board_offset_ms[Align.BOARD_CLOCK], 184)
+        self.assertIn('板子時間超前', g.link.warning)
+
     def key_run(self, offsets):
         """Key hits that many ms after clicks 3, 4, ...; the keyboard starts calibrated to +7."""
         g = make_game(self.dir, config=game.Config(key_offset_ms=7), entries=[])

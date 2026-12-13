@@ -58,6 +58,18 @@ class BoardLinkTests(TempDirTest):
     def feed(self, kind, value, host_ms):
         self.link.events.put((kind, (host_ms, value)))
 
+    def test_future_peak_uses_receive_time_and_warns_then_recovers(self):
+        self.feed('board_status', (1000, 'EVENT_ONLY', 0, 0, 0, 0), 50000)
+        self.feed('don', (1, 3500), 50100)
+        hit, = self.link.poll()
+        self.assertIsNone(hit.host_ms[Align.BOARD_CLOCK])
+        self.assertEqual(hit.host_ms[Align.RECEIVE], 50100)
+        self.assertIn('2400 ms', self.link.warning)
+        self.feed('don', (2, 1150), 50200)
+        hit, = self.link.poll()
+        self.assertEqual(hit.host_ms[Align.BOARD_CLOCK], 50150)
+        self.assertEqual(self.link.warning, '')
+
     def test_a_resent_event_counts_once_until_the_board_reboots(self):
         self.feed('connected', '10.0.0.7:5000', 50_000)
         self.feed('board_status', (2_000, 'EVENT_ONLY', 0, 0, 0, 0), 50_010)
@@ -152,7 +164,7 @@ class EndToEndTests(TempDirTest):
         link = BoardLink(0, profile_path=profile, host='127.0.0.1')
         link.start()
         self.addCleanup(link.stop)
-        g = game.Game(game.load_entries(game.CHARTS), game.Config(), link,
+        g = game.Game(game.load_entries(game.CHARTS), game.Config(align=Align.BOARD_CLOCK), link,
                       config_path=self.dir / 'taiko_local.json', log_dir=self.dir / 'logs')
 
         scene = self.run_until(g, game.SelectScene(g), lambda s: link.address, 3)

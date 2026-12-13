@@ -1,0 +1,10 @@
+# 最新版操作指南
+
+適用 **104 Hz / TAIKO_PEAK_V1**。安裝、匯入、Wi-Fi、參數與限制以 [專案 README](../../README.md) 為準。
+
+- [v1.0 第一階段完成紀錄](V1_0_RELEASE.md)：固定設定、兩首全良截圖與已知限制。
+- [Peak V1 上板與錄製](PEAK_V1_TRIAL_GUIDE.md)：確認版本、握法、預期序列與峰值診斷。
+- [太鼓遊戲](TAIKO_GAME.md)：啟動、計時、打擊延遲與聲音畫面同步。
+- [換電腦](LAPTOP_HANDOFF.md)：環境與設定搬移注意事項。
+
+Peak V1 不使用舊加速度方向校正；C 打擊延遲與 V 聲音畫面同步仍有用途。要找舊版操作請見 [歷史文件](../archive/README.md)，檔案用途見 [版本對照](../../PROJECT_LAYOUT.md)。

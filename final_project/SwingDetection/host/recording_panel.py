@@ -194,7 +194,12 @@ class RecordingPanel:
     def tick(self):
         self.recorder.watchdog()
         trace_config = self.recorder.snapshot()["trace_config"]
-        self.trace_status.set("峰值診斷 V1：已支援（峰值／確認／拒絕原因）" if isinstance(trace_config, dict) and trace_config.get('detector') == 'TAIKO_PEAK_V1' else "候選診斷：已支援（儲存開始／判斷／取消）" if trace_config else "候選診斷：未支援，請燒錄新版韌體")
+        if isinstance(trace_config, dict) and trace_config.get('detector') == 'TAIKO_PEAK_V1':
+            ratio = trace_config['ratio_num'] / trace_config['ratio_den']
+            profile = '歷史對照' if ratio == 1.5 else 'v1.0 基準'
+            self.trace_status.set(f"峰值診斷 V1：已支援（正反峰比 {ratio:.1f} · {profile}）")
+        else:
+            self.trace_status.set("候選診斷：已支援（儲存開始／判斷／取消）" if trace_config else "候選診斷：未支援，請燒錄新版韌體")
         if self.deadline is not None:
             if not self.app.connected or self.app.current_mode != 'DEBUG':
                 self.cancel_trial()

@@ -49,6 +49,21 @@ int main(int argc,char **argv) {
   assert(d.kind==GESTURE_DON && d.peak_ms==UINT32_MAX);
   Peak_Reset(&s);step(&s,0,0,0,&d);step(&s,10,100000,0,&d);step(&s,20,300000,0,&d);
   step(&s,250,200000,0,&d);assert(d.kind==GESTURE_NONE); /* gap breaks evidence */
+  /* Same 1.394 lobe ratio as the observed missed KA: only the relaxed profile accepts. */
+  Peak_Reset(&s);step(&s,0,0,0,&d);step(&s,10,0,-258440,&d);
+  step(&s,20,0,0,&d);step(&s,30,0,360395,&d);step(&s,40,0,300000,&d);
+#if SWING_PEAK_RATIO_PROFILE == 1
+  assert(d.kind==GESTURE_KA && d.peak_traces[0].reason==1 && s.have_peak);
+#else
+  assert(d.kind==GESTURE_UNKNOWN && d.peak_traces[0].reason==2 && !s.have_peak);
+#endif
+  /* Equality is accepted; one mdps below the selected rational boundary is rejected. */
+  const int32_t boundary=100000L*PEAK_RATIO_NUM/PEAK_RATIO_DEN;
+  for (int below=0;below<=1;below++) {
+    Peak_Reset(&s);step(&s,0,0,0,&d);step(&s,10,0,-100000,&d);
+    step(&s,20,0,0,&d);step(&s,30,0,boundary-below,&d);step(&s,40,0,boundary-below-50000,&d);
+    assert(d.peak_trace_count==1 && d.peak_traces[0].reason==(below ? 2 : 1));
+  }
   puts("Peak V1: accepted peaks, rejected cross-axis lockout, gap reset and uint32 wrap passed");
   return 0;
 }

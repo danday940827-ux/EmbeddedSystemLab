@@ -1,10 +1,14 @@
-# Final Project
+# Final Project：空中太鼓 DON／KA
 
-- [SwingDetection — 空中 DON／KA 手勢辨識](SwingDetection/README.md)：B-L475E-IOT01A1 以六軸 FIFO 取樣，在板端辨識右手空中 DON／KA，透過 Wi-Fi/TCP 傳送事件，由 Python GUI 分類計數。
+**v1.0 第一階段完成版：2026-12-13，104 Hz / TAIKO_PEAK_V1 / 正反峰比 1.0 / RECEIVE。** 使用者實測兩首譜面全良，見 [完成紀錄與截圖](SwingDetection/docs/current/V1_0_RELEASE.md)。B-L475E-IOT01A1 在板端辨識揮擊，經 Wi-Fi／TCP 傳給 Python GUI 或太鼓遊戲；已知仍有弱擊漏判、跨軸搶先與一般搬動誤觸。
 
-本次加入調校／事件模式切換、六軸曲線、帶標籤的資料錄製與分析，以及板端 DON／KA 狀態機。90 筆 C／Python 重播結果一致，韌體編譯與 28 項 Python 測試通過；新分類韌體尚未實機驗證。前版 SWING 與使用者六軸資料收集已完成基本實機確認。
+| 需求 | 入口 |
+| --- | --- |
+| 使用、安裝與燒錄最新版 | [SwingDetection README](SwingDetection/README.md) |
+| 分清現行、相容與舊版檔案 | [完整檔案／版本對照](SwingDetection/PROJECT_LAYOUT.md) |
+| Peak V1 錄製、遊戲與換電腦 | [現行指南](SwingDetection/docs/current/README.md) |
+| 回顧舊版與切回參考 | [歷史文件](SwingDetection/docs/archive/README.md) |
+| 研究依據與候選方案 | [研究筆記](SwingDetection/docs/research/README.md) |
+| 查版本演進 | [更新紀錄](SwingDetection/CHANGELOG.md) |
 
-- [燒錄與咚／咖實測指南](SwingDetection/DON_KA_GUIDE.md)
-- [資料收集指南](SwingDetection/COLLECTION_GUIDE.md)
-
-原始 Lab 保留。Wi-Fi 憑證、錄製資料、Python 環境及編譯產物不隨本次更新上傳。
+程式與完整 firmware 結構保留於 `SwingDetection/`；原始 Lab 保留在 repo 其他目錄。Wi-Fi 憑證、原始錄製、Python 環境與建置產物不隨 repo 發布。歷史測試數字只適用其記錄版本，最新結果與限制以 SwingDetection README 為準。

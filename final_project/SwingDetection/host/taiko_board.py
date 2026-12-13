@@ -10,6 +10,8 @@ from taiko_core import Align, BoardHit, ClockSync, Kind
 DIRECTION_PROFILE = Path(__file__).resolve().parent / 'direction_settings.json'
 DIRECTION_CLASSIFIERS = ('TAIKO_DIRECTION_V3', 'TAIKO_DIRECTION_V4')
 REPLY_TIMEOUT_MS = 5000
+# A peak cannot physically occur after its event was received. Allow small sync noise.
+MAX_FUTURE_PEAK_MS = 100
 
 
 def host_ms() -> float:
@@ -42,6 +44,8 @@ class BoardLink:
         self.pending_direction: tuple[int, tuple[int, int] | None, float] | None = None  # (id, requested, sent at)
         self.restore_attempted = False
         self.restore_error = ''
+        self.timing_error = ''
+        self.last_peak_lead_ms: float | None = None
         try:
             self.saved_directions = load_profile(profile_path)
             self.profile_error = ''
@@ -75,6 +79,8 @@ class BoardLink:
     def warning(self) -> str:
         """What went wrong with the board's direction calibration, for the status line. The board's mode is
         shown there on its own."""
+        if self.timing_error:
+            return self.timing_error
         if self.restore_error:
             return '板子沒有還原方向校正：' + self.restore_error
         if self.profile_error:
@@ -95,6 +101,8 @@ class BoardLink:
                 # Keep self.seen and self.sync: the board clock runs on across a reconnect. Both reset only
                 # when board time goes backward, which means the board rebooted.
                 self.connected = True
+                self.timing_error = ''
+                self.last_peak_lead_ms = None
                 self.mode = self.classifier = self.directions = self.pending_direction = None
                 self.restore_attempted = False
                 self.restore_error = ''
@@ -136,8 +144,15 @@ class BoardLink:
                 if key in self.seen:
                     return None
                 self.seen.add(key)
+                mapped = self.sync.to_host(peak_ms)
+                self.last_peak_lead_ms = None if mapped is None else mapped - stamp
+                if mapped is not None and mapped > stamp + MAX_FUTURE_PEAK_MS:
+                    self.timing_error = f'板子時間超前接收 {mapped-stamp:.0f} ms，暫用收到時間；請重新校正'
+                    mapped = None
+                else:
+                    self.timing_error = ''
                 return BoardHit(Kind[kind.upper()], event_id, peak_ms,
-                                {Align.RECEIVE: stamp, Align.BOARD_CLOCK: self.sync.to_host(peak_ms)})
+                                {Align.RECEIVE: stamp, Align.BOARD_CLOCK: mapped})
         return None
 
     def _directions_known(self, signs):

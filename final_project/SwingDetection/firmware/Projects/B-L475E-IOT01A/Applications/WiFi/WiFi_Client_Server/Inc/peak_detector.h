@@ -1,5 +1,6 @@
 #ifndef PEAK_DETECTOR_H
 #define PEAK_DETECTOR_H
+#include "detector_config.h"
 #include "gesture_detector.h"
 
 #define PEAK_START_MDPS 90000L
@@ -7,8 +8,8 @@
 #define PEAK_LOOKBACK_MS 400U
 #define PEAK_TIMEOUT_MS 400U
 #define PEAK_LOCKOUT_MS 80U
-#define PEAK_RATIO_NUM 3U
-#define PEAK_RATIO_DEN 2U
+#define PEAK_RATIO_NUM SWING_PEAK_RATIO_NUM
+#define PEAK_RATIO_DEN SWING_PEAK_RATIO_DEN
 #define PEAK_DOMINANCE_PERCENT 55U
 #define PEAK_RECENT_CAPACITY 96U /* 800 ms at 104 Hz plus margin. */
 
