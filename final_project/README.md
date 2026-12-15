@@ -1,4 +1,6 @@
-# Final Project：空中太鼓 DON／KA
+# Final Project v1.1：空中太鼓 DON／KA
+
+**最新更新：2026-12-15 v1.1 時間同步與延遲補判。** 保留開發版及 RECEIVE 預設，新增可選 BOARD_CLOCK 取樣時鐘映射；已完成新版 Demo 40 全良與晚到事件補判，尚未消除傳輸延遲。見 [v1.1 成果、限制與展示版規劃](SwingDetection/docs/current/V1_1_RELEASE.md)。
 
 **v1.0 第一階段完成版：2026-12-13，104 Hz / TAIKO_PEAK_V1 / 正反峰比 1.0 / RECEIVE。** 使用者實測兩首譜面全良，見 [完成紀錄與截圖](SwingDetection/docs/current/V1_0_RELEASE.md)。B-L475E-IOT01A1 在板端辨識揮擊，經 Wi-Fi／TCP 傳給 Python GUI 或太鼓遊戲；已知仍有弱擊漏判、跨軸搶先與一般搬動誤觸。
 

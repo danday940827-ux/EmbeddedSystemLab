@@ -264,7 +264,13 @@ class Game:
 
     @property
     def grace_ms(self) -> float:
-        return self.config.board_grace_ms if self.link.connected else 0.0
+        if not self.link.connected:
+            return 0.0
+        # Only corrected sample-clock events can recover their original hit time.
+        # Bound the late-event wait; RECEIVE behavior and immediate feedback are unchanged.
+        if self.config.align is Align.BOARD_CLOCK and self.link.sample_clock_ready:
+            return max(self.config.board_grace_ms, 2000.0)
+        return self.config.board_grace_ms
 
 
 class SongClock:
@@ -292,7 +298,7 @@ class SongClock:
 
 
 LOG_FIELDS = ('wall_time', 'event_id', 'kind', 'peak_ms', 'recv_host_ms', 'song_ms_receive', 'song_ms_board_clock',
-              'dt_receive', 'dt_board_clock', 'align', 'grade')
+              'dt_receive', 'dt_board_clock', 'align', 'grade', 'device_id', 'hand', 'generation', 'sample_epoch')
 
 
 class BoardLog:
@@ -317,6 +323,8 @@ class BoardLog:
             csv_ms(hit.host_ms[Align.RECEIVE]), csv_ms(times[Align.RECEIVE]), csv_ms(times[Align.BOARD_CLOCK]),
             csv_ms(dts[Align.RECEIVE]), csv_ms(dts[Align.BOARD_CLOCK]), used.value,
             judged[1].name if judged else '',
+            hit.device_id, hit.hand, hit.generation,
+            '' if hit.sample_epoch is None else hit.sample_epoch,
         ])
         self._file.flush()
 
@@ -953,7 +961,8 @@ def board_state(link: BoardLink) -> tuple[str, tuple[int, int, int]]:
     if link.mode is None:
         return '板子：已連線，正在確認模式', WHITE
     if link.mode == 'EVENT_ONLY':
-        return f'板子：已連線，只傳揮擊結果　已收到 {len(link.sync)} 筆板子時間', WHITE
+        clock_text = '取樣對時已就緒' if link.sample_clock_ready else '取樣對時未就緒'
+        return f'板子：已連線，只傳揮擊結果　已收到 {len(link.sync)} 筆板子時間　{clock_text}', WHITE
     return '板子：已連線，但在調校模式（會傳六軸資料），請按板子的 RESET 重新連線', AMBER
 
 

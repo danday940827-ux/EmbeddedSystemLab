@@ -1,6 +1,6 @@
 # 檔案用途與版本對照
 
-目前基準：2026-12-13 的 **v1.0 / 104 Hz / TAIKO_PEAK_V1 / 正反峰比 1.0 / RECEIVE**。資料夾整理保留 CubeIDE 專案、Python 匯入與資料位置；後續偵測／遊戲改動詳見 [v1.0 完成紀錄](docs/current/V1_0_RELEASE.md)。
+目前更新：2026-12-15 **v1.1 / 104 Hz / TAIKO_PEAK_V1 / 正反峰比 1.0**，仍預設 RECEIVE，另可選新版 BOARD_CLOCK 同步。資料夾整理保留 CubeIDE 專案、Python 匯入與資料位置；後續偵測／遊戲改動詳見 [v1.0 完成紀錄](docs/current/V1_0_RELEASE.md)。
 
 ## 先看哪裡
 
@@ -30,6 +30,8 @@
 | `Inc/swing_detector.h` | 歷史 SWING 路徑 | 保留舊功能與測試，不是目前 DON／KA 峰值核心 |
 | `STM32CubeIDE/` | 現行建置入口 | 匯入專案與燒錄路徑保持不變 |
 | `firmware/Drivers/`、中介軟體及其他支援目錄 | 建置依賴 | SDK 內含範例或舊檔名不表示可以刪除 |
+
+共用 TCP 與事件型別已在 2026-12-15 抽成 `host/board_transport.py`、`host/board_events.py`；時鐘同步與未來展示版規劃見 [v1.1 更新紀錄](docs/current/V1_1_RELEASE.md)；資料欄位與後續雙手界線見 [host 架構說明](host/README.md#2026-12-15共用傳輸與事件格式)。
 
 ## 本機資料與產物
 

@@ -113,7 +113,7 @@ macOS 改用 `.venv/bin/python`。
 | --- | --- | --- |
 | `key_offset_ms` | 0 | 鍵盤的打擊延遲 |
 | `board_offset_ms` | `{"RECEIVE": 230, "BOARD_CLOCK": 0}` | 板子的打擊延遲，收到時間與板子時間各一個 |
-| `align` | `"BOARD_CLOCK"` | 板子的計時方式：`BOARD_CLOCK` 板子時間，`RECEIVE` 收到時間 |
+| `align` | `"RECEIVE"` | 板子的計時方式：`BOARD_CLOCK` 板子時間，`RECEIVE` 收到時間 |
 | `board_grace_ms` | 400 | 連線中延後判 miss 的時間 |
 | `visual_offset_ms` | 0 | 聲音畫面同步的音符延後：音符的畫法延後的毫秒數，不影響判定 |
 | `port` | 8002 | 監聽埠 |
@@ -158,11 +158,13 @@ macOS 改用 `.venv/bin/python`。
 | 檔案 | 用途 |
 | --- | --- |
 | `taiko_core.py` | 譜面解析、判定、時鐘同步、校正計算，不依賴 pygame |
-| `taiko_board.py` | 包裝 GUI 的 `Receiver`：時間戳、去重、事件模式、方向還原 |
+| `board_transport.py` | GUI／遊戲共用的 TCP Receiver |
+| `board_events.py` | 共用事件、裝置來源、手別與時間型別 |
+| `taiko_board.py` | 將共用事件轉為遊戲打擊：同步、去重、事件模式、方向還原 |
 | `taiko_game.py` | 畫面、音效、主迴圈 |
 | `taiko_sound.py` | 合成的咚、咖與節拍器 |
 | `fake_board.py` | 假板子 |
-| `taiko_testenv.py` | 測試用，沒有 tkinter 的環境才替代 GUI 模組 |
+| `taiko_testenv.py` | 舊測試匯入的空相容模組；遊戲不再依賴 GUI |
 | `test_taiko_*.py` | 測試 |
 
 
@@ -178,3 +180,34 @@ macOS 改用 `.venv/bin/python`。
 驗證時關閉目前遊戲，再從原本 `host/start_game.cmd` 重開（GUI 要先關），按 C 重新校正。可先按板子 RESET 重新連線；不需為此次修正燒錄韌體。若仍有明顯體感延遲，記錄「收到時間」結果與底部是否顯示「板子時間超前」，再分別檢查偵測、TCP 接收與時間同步；不要持續靠大型正負 offset 補償。
 
 本次未更改揮擊偵測門檻或取樣方式。只有模擬與回歸測試通過，實機延遲改善仍待使用者重測。
+
+
+## 2026-12-15：取樣時鐘對齊（v1.1，需要新版韌體）
+
+v1.0 的事件峰值時間使用 FIFO 樣本計數／104 Hz，STATUS 使用 HAL_GetTick；兩者不是同一套時鐘。直接把峰值代入 STATUS 建立的映射可能產生超前，不能據此認定 Wi-Fi 延遲或同步根因已經量測證實。
+
+本次保留峰值演算法與取樣時間，另建立兩段映射：**FIFO 名義取樣時間 → MCU HAL 時間 → 電腦 perf_counter → 歌曲時間**。
+
+```text
+SAMPLE_CLOCK,1,epoch,hal_snapshot_ms,newest_sample_ms
+EVENT_SYNC,1,epoch,event_id,peak_sample_ms,DON|KA
+```
+
+FIFO 狀態快照配對該批最新完整六軸樣本的名義時間與 HAL 觀察時間，於心跳傳送；網路延遲不參與兩種板端時鐘之間的擬合。FIFO 重設會增加 epoch，使新舊取樣時鐘不混用。EVENT_SYNC 帶該 epoch；GUI 仍以 DON／KA 與原 event_id／peak_ms 顯示。電腦新解析器支援舊 EVENT，因此舊韌體仍可用 RECEIVE；舊版電腦程式不能解析新封包，請兩端一起更新。
+
+取樣映射至少需兩筆、跨度至少 1000 ms 的配對及 MCU 心跳；尚未準備好、epoch 不符或換算時間不合理時，該事件回退 RECEIVE。狀態列顯示「取樣對時已就緒／未就緒」。取樣仍有約一筆樣本的相位與 I2C 讀取偏差，需重新做 C 校正，不宣稱零誤差。
+
+僅當選擇 BOARD_CLOCK 且新取樣映射就緒時，遊戲讓音符額外保留至少 2000 ms，讓約一秒多的延遲事件仍有機會補判。這會延後真正漏打的不可顯示；不是改寬打擊時間窗，也不能補救無限長斷線。RECEIVE 的等待與立即音效／畫面回饋維持原行為。遊戲日誌追加 sample_epoch；空白代表舊協定事件。
+
+### 上板驗證
+
+1. 關閉 GUI 與遊戲。CubeIDE 選目前工作目錄的 SwingDetection，Refresh、Build、Run；若用 Debug，按 F8。預設仍為 Peak V1／比例 1.0，不需改偵測參數。
+2. 從原 `host/start_game.cmd` 開遊戲，再按板子 RESET 連線；新程式搭配新韌體。
+3. 選曲畫面等待約 10–15 秒，確認「取樣對時已就緒」。未就緒時先不要測 BOARD_CLOCK。
+4. 按 Tab 選「板子時間」，按 C 聽節拍用板子打滿 8 下。確認 BOARD_CLOCK 欄有八筆數值、成功儲存，且沒有「時間超前」；有缺值時先不採用該輪結果。
+5. 回選曲先玩 Demo，再玩 Ninja Adventure，觀察連打是否有晚判、良／不可重疊或集中判定。保留遊戲 CSV 與結算畫面。要回到已驗證的路徑，Tab 切回「收到時間」，既有 RECEIVE 校正仍保存。
+
+驗證結果：139 項全套 Python 測試通過，新增端到端延遲批次案例後時鐘／傳輸專項 9 項通過；C 時鐘快照與 Peak FIFO 整合測試通過，ARM 韌體建置成功。模擬包含取樣時鐘快 4%、事件批次接收與約 1.3 秒延遲，正確恢復 500 ms 擊打間隔及三筆良。已完成使用者 Demo 初步上板，長時間漂移、對時誤差與不同環境仍待擴充量測，未取代 v1.0 的 RECEIVE 穩定基準。
+
+
+本節已完成使用者初步上板：取樣對時就緒、BOARD_CLOCK 校正成功、Demo 40 全良；事件 157 按 RECEIVE 晚 1119.1 ms、按 BOARD_CLOCK 早 32.6 ms，仍判良。完整範圍、限制與展示版規劃見 [v1.1 更新紀錄](V1_1_RELEASE.md)。本版維持開發工具與 RECEIVE 預設。

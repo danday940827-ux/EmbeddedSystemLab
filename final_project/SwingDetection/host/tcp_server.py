@@ -2,6 +2,7 @@
 import argparse
 import socket
 from sensor_config import SUPPORTED_CONFIGS
+from board_events import PeakEvent
 
 
 def parse_sample(line):
@@ -26,6 +27,17 @@ def uint32(text):
 
 
 def parse_message(line):
+    if line.startswith(b'SAMPLE_CLOCK,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) != 5 or fields[1] != '1':
+            raise ValueError('Invalid sample clock')
+        return 'sample_clock', tuple(uint32(v) for v in fields[2:])
+    if line.startswith(b'EVENT_SYNC,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) != 6 or fields[1] != '1' or fields[-1] not in ('DON', 'KA'):
+            raise ValueError('Invalid synchronized event')
+        epoch, ident, peak = (uint32(v) for v in fields[2:5])
+        return fields[-1].lower(), PeakEvent(ident, peak, epoch)
     if line.startswith(b'PEAK_CONFIG,'):
         fields = line.decode('ascii').strip().split(',')
         if len(fields) != 10:

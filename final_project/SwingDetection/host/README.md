@@ -17,7 +17,9 @@ GUI、遊戲、文字接收器共用 TCP 8002，同時只開一個。安裝、Wi
 
 | 檔案 | 用途 |
 | --- | --- |
-| `live_plot.py`、`tcp_server.py`、`sensor_config.py` | 接收、解析、畫圖與感測器設定 |
+| `board_transport.py` | 共用 TCP 接收、指令佇列、斷線重連與接收端時間戳；不載入 GUI／遊戲 |
+| `board_events.py` | 共用 BoardEvent／BoardHit 與 Kind／Align 型別，保留裝置與手別 |
+| `live_plot.py`、`tcp_server.py`、`sensor_config.py` | GUI、線上協定解析與感測器設定 |
 | `recording.py`、`recording_panel.py` | CSV／JSON 錄製、預期序列與操作介面 |
 | `analyze_recordings.py`、`analyze_diagnostics.py` | GUI 的摘要與峰值診斷輸出，也可離線分析 |
 | `taiko_board.py`、`taiko_core.py`、`taiko_sound.py` | 遊戲板端連線、時間同步、譜面判定與音效 |
@@ -49,7 +51,7 @@ Peak V1 不使用舊方向 gate；保留這些檔案不表示目前必須做方�
 ## 開發驗證與本機檔案
 
 - `test_*.py`：Python 測試。`test_peak_protocol.py` 檢查峰值協定／錄製；`test_gesture_baselines.py`、`test_gesture_followup.py`、`test_hit_priority.py` 檢查研究參考；其餘涵蓋 GUI、串流、遊戲與舊版相容功能。
-- `fake_board.py`：模擬 TCP 板子；`taiko_testenv.py`：遊戲測試環境支援。兩者不是使用真板子時的啟動入口。
+- `fake_board.py`：模擬 TCP 板子；`taiko_testenv.py`：保留舊匯入的空相容模組，不再假造 GUI 套件。兩者不是使用真板子時的啟動入口。
 - `recordings/`、`taiko_logs/`、本機校正 JSON、`.venv/`、快取和截圖的分類見 [完整對照表](../PROJECT_LAYOUT.md)。
 
 不需錄製資料的既有峰值測試，在此目錄執行：
@@ -57,3 +59,37 @@ Peak V1 不使用舊方向 gate；保留這些檔案不表示目前必須做方�
 ```powershell
 .\.venv\Scripts\python.exe -m unittest test_gesture_baselines test_gesture_followup test_hit_priority test_peak_protocol
 ```
+
+
+## 2026-12-15：共用傳輸與事件格式
+
+這輪是 v1.0 之後的架構整理，尚未加入雙手同時連線；現行單手預設與啟動方式不變，也不需燒錄。程式分工：
+
+```text
+板子 TCP → tcp_server.parse_message → board_transport.Receiver
+                                      ├─ BoardEvent → GUI／錄製
+                                      └─ BoardEvent → BoardLink → BoardHit → 遊戲
+```
+
+| 欄位 | 意義 |
+| --- | --- |
+| `BoardEvent.kind`、`payload` | 所有訊息的統一外層格式；原有解析結果、封包與錄製 ingest 內容不變 |
+| `received_ms` | 在接收執行緒 emit 開始時取得的 perf_counter 毫秒；早於錄製處理／佇列等待，不以主畫面輪詢時間取代 |
+| `device_id` | 電腦端指定的穩定裝置身分，預設 single；不拿會變動的來源 IP／port 當永久 ID |
+| `hand` | left／right／unknown；目前預設 right，尚未開放遊戲選手介面 |
+| `generation` | 同一 Receiver 的 TCP 連線代次；重連會增加，與板子重啟不同，不能用它讓補送事件重新計分 |
+| `BoardHit` | 接受的 DON／KA：保留事件 ID、板端峰值時間、各計時方式的 host_ms，再帶入裝置／手別／連線代次 |
+
+現階段每個 Receiver／BoardLink 只擁有一個指定裝置；未實作同埠多客戶端、握手識別、自動左右手配對或雙手譜面。未來新增裝置需各自維護連線、時鐘同步、重啟偵測與去重狀態。打擊去重鍵為 device_id＋kind＋event_id＋peak_ms，不包含 generation，保留重連補送不重複計分的行為。
+
+相容介面：`live_plot.Receiver` 與 `taiko_core.Kind/Align/BoardHit` 仍可匯入，但正式定義分別移至共用模組；BoardEvent 可用舊的 kind, payload 方式解包。BoardLink 仍接受既有測試使用的 `(kind, (stamp, payload))`，實際 TCP 路徑全部輸出 BoardEvent。遊戲不再依賴 live_plot、Tk 或 matplotlib；GUI 本身仍需它們。
+
+遊戲 CSV 保留原有時間／判定欄位，在尾端追加 device_id、hand、generation；既有 CSV 不修改。GUI 原始錄製 schema 與感測器資料格式保持原樣。未來要做多裝置錄製時，再擴充對應資料來源及 session 管理。
+
+驗證：全套既有及新增測試 135 項通過；補充日誌來源欄位後，共用傳輸專項 5 項通過。包含真 TCP 分包／合包／重連、指令防止跨連線補送、GUI／錄製、時間校正、模擬網路抖動與遊戲判定。新增無 GUI 套件匯入測試、接收時間保留、裝置來源與跨裝置同事件 ID 測試。尚待使用者實機重玩確認手感。
+
+
+2026-12-15 新增兩段取樣時鐘同步實驗：`test_sample_clock_sync.py` 驗證名義取樣時鐘→HAL→host、epoch 回退與延遲批次判定。新協定與燒錄步驟見 [遊戲指南](../docs/current/TAIKO_GAME.md)。`board_events.PeakEvent` 保留 epoch 與兩欄解包相容；舊 `EVENT` 仍支援。
+
+
+v1.1 發布範圍、已完成 Demo 實測與未來展示版精簡規劃見 [v1.1 更新紀錄](../docs/current/V1_1_RELEASE.md)。目前仍保留所有開發工具；私人資料／設定不提交。

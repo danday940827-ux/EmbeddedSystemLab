@@ -11,9 +11,7 @@ from enum import Enum
 from pathlib import Path
 
 
-class Kind(Enum):
-    DON = 'DON'
-    KA = 'KA'
+from board_events import Align, BoardHit, Kind  # compatibility exports
 
 
 class Grade(Enum):
@@ -173,11 +171,6 @@ def nearest_dt(notes: tuple[Note, ...], kind: Kind, t_ms: float) -> float | None
     return min((t_ms - note.t_ms for note in notes if note.kind is kind), key=abs, default=None)
 
 
-class Align(Enum):
-    RECEIVE = 'RECEIVE'          # when the event reached the PC
-    BOARD_CLOCK = 'BOARD_CLOCK'  # the swing peak on the board clock, mapped to the PC clock
-
-
 SYNC_WINDOW_MS = 60000
 SYNC_SKEW_SPAN_MS = 10000  # fit the skew only once the samples span this much board time
 SYNC_PAIR_MIN_MS = 1000    # one heartbeat's STATUS, COUNTS and DIAG arrive together: no slope between them
@@ -193,7 +186,9 @@ class ClockSync:
     calibrated BOARD_CLOCK offset absorbs.
     """
 
-    def __init__(self):
+    def __init__(self, skew_span_ms=SYNC_SKEW_SPAN_MS, pair_min_ms=SYNC_PAIR_MIN_MS):
+        self.skew_span_ms = skew_span_ms
+        self.pair_min_ms = pair_min_ms
         self.reset()
 
     def reset(self) -> None:
@@ -209,6 +204,10 @@ class ClockSync:
     def __len__(self) -> int:
         return len(self._samples)
 
+    @property
+    def span_ms(self):
+        return self._samples[-1][1]-self._samples[0][1] if self._samples else 0
+
     def offset(self) -> float | None:
         """host_ms - board_ms at the newest sample."""
         if not self._samples:
@@ -221,19 +220,11 @@ class ClockSync:
             return None
         diffs = [(board, host - board) for host, board in self._samples]
         skew = 0.0
-        if diffs[-1][0] - diffs[0][0] >= SYNC_SKEW_SPAN_MS:
+        if diffs[-1][0] - diffs[0][0] >= self.skew_span_ms:
             skew = statistics.median((d2 - d1) / (b2 - b1) for i, (b1, d1) in enumerate(diffs)
-                                     for b2, d2 in diffs[i + 1:] if b2 - b1 >= SYNC_PAIR_MIN_MS)
+                                     for b2, d2 in diffs[i + 1:] if b2 - b1 >= self.pair_min_ms)
         intercept = min(diff - skew * board for board, diff in diffs)
         return board_ms + intercept + skew * board_ms
-
-
-@dataclass(frozen=True)
-class BoardHit:
-    kind: Kind
-    event_id: int
-    peak_ms: int
-    host_ms: Mapping[Align, float | None]  # RECEIVE: receipt time; BOARD_CLOCK: peak via ClockSync, None before sync
 
 
 def board_song_ms(hit: BoardHit, origin_ms: float, offsets: Mapping[Align, float]) -> dict[Align, float | None]:

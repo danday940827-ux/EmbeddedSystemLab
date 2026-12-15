@@ -1,10 +1,10 @@
 """The game's board link: the team's TCP Receiver plus clock sync, dedup, event mode and direction restore."""
 import queue
-import time
 from pathlib import Path
 
 from direction_profile import load_profile
-from live_plot import Receiver
+from board_transport import Receiver
+from board_events import BoardEvent, host_ms
 from taiko_core import Align, BoardHit, ClockSync, Kind
 
 DIRECTION_PROFILE = Path(__file__).resolve().parent / 'direction_settings.json'
@@ -14,26 +14,19 @@ REPLY_TIMEOUT_MS = 5000
 MAX_FUTURE_PEAK_MS = 100
 
 
-def host_ms() -> float:
-    return time.perf_counter() * 1000
-
-
-class StampedReceiver(Receiver):
-    """Queues (kind, (host_ms, value)): the receipt time is taken on the receiver thread as each line arrives."""
-
-    def emit(self, kind, value=None):
-        super().emit(kind, (host_ms(), value))
-
-
 class BoardLink:
     """One board connection for the game's whole life. poll() once per frame."""
 
-    def __init__(self, port: int, profile_path: Path = DIRECTION_PROFILE, host: str = '0.0.0.0'):
+    def __init__(self, port: int, profile_path: Path = DIRECTION_PROFILE, host: str = '0.0.0.0', *, device_id: str = 'single', hand: str = 'right'):
         self.port = port
         self.events = queue.Queue()
-        self.receiver = StampedReceiver(host, port, self.events)
+        self.receiver = Receiver(host, port, self.events, device_id=device_id, hand=hand)
+        self.device_id, self.hand = device_id, hand
         self.sync = ClockSync()
-        self.seen: set[tuple[str, int, int]] = set()
+        # Independent affine bridge: nominal FIFO sample ms -> MCU HAL ms -> host ms.
+        self.sample_sync = ClockSync(skew_span_ms=1000, pair_min_ms=200)
+        self.sample_epoch = None
+        self.seen: set[tuple[str, Kind, int, int, int | None]] = set()
         self.last_board_ms: int | None = None
         self.address: str | None = None  # 'host:port' while listening
         self.error: str | None = None    # why listening failed
@@ -65,15 +58,28 @@ class BoardLink:
         hits = []
         while True:
             try:
-                kind, (stamp, value) = self.events.get_nowait()
+                event = self.events.get_nowait()
             except queue.Empty:
                 break
-            hit = self._handle(kind, value, stamp)
+            if isinstance(event, BoardEvent):
+                if event.device_id != self.device_id:
+                    raise ValueError('One BoardLink owns one device; use separate links for separate devices')
+                kind, value, stamp = event.kind, event.payload, event.received_ms
+                generation = event.generation
+            else:
+                # Legacy stamped queue injection retained for existing tests/callers.
+                kind, (stamp, value) = event
+                generation = 0
+            hit = self._handle(kind, value, stamp, generation)
             if hit is not None:
                 hits.append(hit)
         if self.pending_direction and host_ms() - self.pending_direction[2] > REPLY_TIMEOUT_MS:
             self._direction_failed(f'板子 {REPLY_TIMEOUT_MS // 1000} 秒沒回應')
         return hits
+
+    @property
+    def sample_clock_ready(self):
+        return self.sample_epoch is not None and len(self.sample_sync) >= 2 and self.sample_sync.span_ms >= 1000 and len(self.sync) > 0
 
     @property
     def warning(self) -> str:
@@ -90,7 +96,7 @@ class BoardLink:
             return '板子沒做方向校正，也沒有存檔可還原，請用調校 GUI 校正'
         return ''
 
-    def _handle(self, kind, value, stamp) -> BoardHit | None:
+    def _handle(self, kind, value, stamp, generation=0) -> BoardHit | None:
         match kind:
             case 'listening':
                 self.address = value
@@ -114,10 +120,20 @@ class BoardLink:
                 board_ms = value[0]
                 if self.last_board_ms is not None and board_ms < self.last_board_ms:
                     self.seen.clear()  # board rebooted: event ids start over
+                    self.sample_sync.reset()
+                    self.sample_epoch = None
                 self.last_board_ms = board_ms
                 self.sync.add(stamp, board_ms)
                 if kind == 'board_status':
                     self.mode = value[1]
+            case 'sample_clock':
+                epoch, tick_ms, sample_ms = value
+                if epoch != self.sample_epoch:
+                    self.sample_sync.reset()
+                    self.sample_epoch = epoch
+                self.sample_sync.add(tick_ms, sample_ms)
+                if self.sample_clock_ready and self.timing_error.startswith('取樣時鐘同步中'):
+                    self.timing_error = ''
             case 'mode_ack':
                 self.mode = value[1]
             case 'classifier_info':
@@ -140,19 +156,27 @@ class BoardLink:
                     self._direction_failed('板子拒絕了遊戲送的方向設定')
             case 'don' | 'ka':
                 event_id, peak_ms = value
-                key = (kind, event_id, peak_ms)
+                epoch = getattr(value, 'epoch', None)
+                key = (self.device_id, Kind[kind.upper()], event_id, peak_ms, epoch)
                 if key in self.seen:
                     return None
                 self.seen.add(key)
-                mapped = self.sync.to_host(peak_ms)
+                if epoch is None:
+                    mapped = self.sync.to_host(peak_ms)  # legacy firmware compatibility
+                elif epoch == self.sample_epoch and self.sample_clock_ready:
+                    mapped = self.sync.to_host(self.sample_sync.to_host(peak_ms))
+                else:
+                    mapped = None
                 self.last_peak_lead_ms = None if mapped is None else mapped - stamp
                 if mapped is not None and mapped > stamp + MAX_FUTURE_PEAK_MS:
                     self.timing_error = f'板子時間超前接收 {mapped-stamp:.0f} ms，暫用收到時間；請重新校正'
                     mapped = None
+                elif epoch is not None and mapped is None:
+                    self.timing_error = '取樣時鐘同步中／事件時鐘代次不符，暫用收到時間'
                 else:
                     self.timing_error = ''
                 return BoardHit(Kind[kind.upper()], event_id, peak_ms,
-                                {Align.RECEIVE: stamp, Align.BOARD_CLOCK: mapped})
+                                {Align.RECEIVE: stamp, Align.BOARD_CLOCK: mapped}, self.device_id, self.hand, generation, epoch)
         return None
 
     def _directions_known(self, signs):

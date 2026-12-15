@@ -83,7 +83,7 @@ static int SendLine(const char *line, uint16_t length)
 /* Main-context queues: drop oldest DATA when offline; retain EVENT for retry.
  * No sensor bus or Wi-Fi calls in interrupt context. */
 typedef struct { uint32_t seq, ms; int16_t xyz[3]; int32_t gyro[3]; GestureDecision trace; } Sample;
-typedef struct { uint32_t id, ms; GestureKind kind; } Event;
+typedef struct { uint32_t id, ms; GestureKind kind; uint32_t epoch; } Event;
 static Sample samples[256];
 static Event events[64];
 static unsigned sr, sw, sn, er, ew, en;
@@ -125,7 +125,9 @@ static void QueueSample(uint32_t seq,uint32_t ms,const int16_t *xyz,const int32_
       (unsigned long)decision->decision_ms,
       (unsigned long)(uint32_t)(decision->decision_ms-decision->onset_ms));
     if (en==64) { events_dropped++; return; }
-    events[ew]=(Event){id,decision->peak_ms,kind}; ew=(ew+1)%64; en++;
+    uint32_t epoch,clock_tick,clock_sample;
+    SwingStream_GetClock(&epoch,&clock_tick,&clock_sample);
+    events[ew]=(Event){id,decision->peak_ms,kind,epoch}; ew=(ew+1)%64; en++;
   }
 }
 static void ServiceSamples(void) {
@@ -150,7 +152,7 @@ static int FlushQueues(void) {
   /* Send events first. Pop only after complete send, enabling reconnect retry. */
   while (en) {
     Event e=events[er];
-    int len=snprintf(batch,sizeof(batch),"EVENT,%lu,%lu,%s\n",(unsigned long)e.id,(unsigned long)e.ms,Gesture_Name(e.kind));
+    int len=snprintf(batch,sizeof(batch),"EVENT_SYNC,1,%lu,%lu,%lu,%s\n",(unsigned long)e.epoch,(unsigned long)e.id,(unsigned long)e.ms,Gesture_Name(e.kind));
     if (!SendLine(batch,(uint16_t)len)) return 0;
     er=(er+1)%64; en--; ServiceSamples();
   }
@@ -239,7 +241,16 @@ static int SendHeartbeat(void) {
   int n=snprintf(line,sizeof(line),"STATUS,%lu,%s,%lu,%lu,%lu,%lu\n",
     (unsigned long)now,Mode_Name(stream_mode),(unsigned long)gesture_total,
     (unsigned long)data_dropped,(unsigned long)events_dropped,(unsigned long)sample_gaps);
-  if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
+  if (n<=0 || n>=(int)sizeof(line)) return 0;
+  uint32_t epoch,clock_tick,clock_sample;
+  if (SwingStream_GetClock(&epoch,&clock_tick,&clock_sample)) {
+    int extra=snprintf(line+n,sizeof(line)-(unsigned)n,"SAMPLE_CLOCK,1,%lu,%lu,%lu\n",
+      (unsigned long)epoch,(unsigned long)clock_tick,(unsigned long)clock_sample);
+    if (extra<=0 || extra>=(int)(sizeof(line)-(unsigned)n)) return 0;
+    n+=extra;
+  }
+  /* Piggyback the clock pair: no extra blocking Wi-Fi send per heartbeat. */
+  if (!SendLine(line,(uint16_t)n)) return 0;
   n=snprintf(line,sizeof(line),"COUNTS,%lu,%lu,%lu,%lu\n",(unsigned long)now,
     (unsigned long)don_total,(unsigned long)ka_total,(unsigned long)unknown_total);
   if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;

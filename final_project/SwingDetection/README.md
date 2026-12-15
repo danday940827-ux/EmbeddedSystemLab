@@ -1,4 +1,6 @@
-# SwingDetection v1.0 — 空中 DON／KA 揮擊偵測與太鼓遊戲
+# SwingDetection v1.1 — 空中 DON／KA 揮擊偵測與太鼓遊戲
+
+**2026-12-15 v1.1：時間同步與延遲補判更新。** 新增共用 TCP／事件架構及取樣時間→MCU→遊戲映射；使用者新版 Demo 40 全良，晚到事件成功補判。**維持開發版與 RECEIVE 預設**，BOARD_CLOCK 可選用；未消除傳輸延遲。成果、限制及未來展示版精簡規劃見 **[v1.1 更新紀錄](docs/current/V1_1_RELEASE.md)**。
 
 **第一階段完成版：2026-12-13。** B-L475E-IOT01A1 以 104 Hz 六軸 FIFO 取樣，板端 Peak V1 辨識 DON／KA，透過 Wi-Fi／TCP 連接 Python GUI 與太鼓遊戲。
 
