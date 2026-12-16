@@ -1,6 +1,6 @@
 # SwingDetection v1.2 — 空中 DON／KA 揮擊偵測與太鼓遊戲
 
-**2026-12-16 v1.2：雙手操作與手機熱點展示基準。** 右手8002、左手8003，各自同步與校正；右手偵測參數保留，左手只反轉偵測GZ。加入心跳恢復與傳輸診斷；手機熱點已完成雙手Demo40全良、忍者冒險46全良。忍者冒險音樂增益37.5%。成果、限制及發布狀態見 [v1.2更新紀錄](docs/current/V1_2_RELEASE.md)，操作見 [雙手遊戲](docs/current/DUAL_HAND_GAME.md) 與 [熱點設定](docs/current/HOTSPOT_TRIAL.md)。
+**2026-12-16 v1.2：雙手操作與手機熱點展示基準。** 右手8002、左手8003，各自同步與校正；右手偵測參數保留，左手只反轉偵測GZ。加入心跳恢復與傳輸診斷；手機熱點已完成雙手Demo40全良、忍者冒險46全良。成果、限制及發布狀態見 [v1.2更新紀錄](docs/current/V1_2_RELEASE.md)，操作見 [雙手遊戲](docs/current/DUAL_HAND_GAME.md) 與 [熱點設定](docs/current/HOTSPOT_TRIAL.md)。
 
 新安裝仍預設RECEIVE，現有校正保留；上述實測使用BOARD_CLOCK。手機近距離配置已改善穩定性，仍有環境與擺位限制，不保證零斷線。
 
