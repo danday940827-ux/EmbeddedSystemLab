@@ -125,7 +125,8 @@ class ConfigTests(TempDirTest):
         self.assertEqual(game.load_config(path), config)
         self.assertEqual(json.loads(path.read_text(encoding='utf-8')), {
             'visual_offset_ms': 12, 'key_offset_ms': -8, 'board_offset_ms': {'RECEIVE': 251.5, 'BOARD_CLOCK': 9},
-            'align': 'RECEIVE', 'board_grace_ms': 300, 'port': 8010})
+            'align': 'RECEIVE', 'board_grace_ms': 300, 'port': 8010, 'left_port': 8003,
+            'left_board_offset_ms': {'RECEIVE': 230.0, 'BOARD_CLOCK': 0.0}})
         self.assertEqual([p.name for p in self.dir.iterdir()], ['taiko_local.json'])
 
     def test_bad_values_fall_back_one_key_at_a_time(self):
@@ -663,3 +664,12 @@ class SoundTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class TrackVolumeTests(unittest.TestCase):
+    def test_ninja_music_gain_and_demo_restore(self):
+        with mock.patch.object(pygame.mixer.music, 'load'), mock.patch.object(pygame.mixer.music, 'set_volume') as volume:
+            game.load_track(game.read_chart(game.CHARTS / 'ninja2.tja'))
+            volume.assert_called_with(0.375)
+            game.load_track(game.read_chart(game.CHARTS / 'demo.tja'))
+            volume.assert_called_with(1.0)

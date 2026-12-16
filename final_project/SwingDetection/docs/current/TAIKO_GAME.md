@@ -19,7 +19,7 @@ macOS 改用 `.venv/bin/python`。
 - Windows：在 `host` 目錄執行 `start_game.cmd`。
 - macOS：在 `host` 目錄執行 `.venv/bin/python taiko_game.py`。
 
-遊戲啟動時就會監聽 `0.0.0.0:8002`，與 GUI 相同。兩者同時只能開一個，先關閉 GUI。Windows 第一次執行時要允許防火牆。
+v1.2遊戲同時監聽 `0.0.0.0:8002`（右手）和`:8003`（左手），各自同步與校正；按C後以L/R選手。詳見 [雙手指南](DUAL_HAND_GAME.md)。與GUI使用相同埠。兩者同時只能開一個，先關閉 GUI。Windows 第一次執行時要允許防火牆。
 
 ## 操作
 

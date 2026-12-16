@@ -2279,6 +2279,9 @@ ES_WIFI_Status_t ES_WIFI_SendData(ES_WIFIObject_t *Obj, uint8_t Socket,
   }
 
   LOCK_WIFI();
+  /* Socket timeout (S2/R2) is not the SPI/AT response deadline. */
+  uint32_t saved_io_timeout=Obj->Timeout;
+  Obj->Timeout=250U;
 
   if (Reqlen >= ES_WIFI_PAYLOAD_SIZE)
   {
@@ -2326,6 +2329,7 @@ ES_WIFI_Status_t ES_WIFI_SendData(ES_WIFIObject_t *Obj, uint8_t Socket,
     *SentLen = 0;
   }
 
+  Obj->Timeout=saved_io_timeout;
   UNLOCK_WIFI();
 
   return ret;
@@ -2450,6 +2454,9 @@ ES_WIFI_Status_t ES_WIFI_ReceiveData(ES_WIFIObject_t *Obj, uint8_t Socket, uint8
   }
 
   LOCK_WIFI();
+  /* Socket timeout (S2/R2) is not the SPI/AT response deadline. */
+  uint32_t saved_io_timeout=Obj->Timeout;
+  Obj->Timeout=250U;
 
   if (Reqlen <= ES_WIFI_PAYLOAD_SIZE)
   {
@@ -2491,6 +2498,7 @@ ES_WIFI_Status_t ES_WIFI_ReceiveData(ES_WIFIObject_t *Obj, uint8_t Socket, uint8
     }
   }
 
+  Obj->Timeout=saved_io_timeout;
   UNLOCK_WIFI();
 
   return ret;

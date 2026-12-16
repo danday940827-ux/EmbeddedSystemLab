@@ -19,6 +19,7 @@
 #include "main.h"
 #include "swing_stream.h"
 #include "mode_control.h"
+#include "es_wifi_io.h"
 #include "stm32l475e_iot01_accelero.h"
 
 /* Set 1 for serial-only diagnostics, 0 for Wi-Fi sensor streaming. */
@@ -33,8 +34,9 @@
 #include "wifi_config_local.h"
 #include "detector_config.h"
 
-uint8_t RemoteIP[] = {192,168,0,155};
-#define RemotePORT	8002
+#include "board_profile.h"
+uint8_t RemoteIP[] = BOARD_REMOTE_IP;
+#define RemotePORT BOARD_REMOTE_PORT
 
 #define WIFI_WRITE_TIMEOUT 200
 
@@ -63,15 +65,22 @@ extern UART_HandleTypeDef hDiscoUart;
 #endif /* TERMINAL_USE */
 
 static void SystemClock_Config(void);
+static uint32_t net_send_calls,net_send_failures,net_send_max_ms,net_send_last_ms,net_poll_max_ms;
+static unsigned event_queue_high_water;
 static int SendLine(const char *line, uint16_t length)
 {
   uint16_t offset = 0;
   while (offset < length)
   {
     uint16_t sent = 0, remaining = length - offset;
-    if (WIFI_SendData(0, (const uint8_t *)line + offset, remaining,
-                      &sent, WIFI_WRITE_TIMEOUT) != WIFI_STATUS_OK ||
-        sent == 0 || sent > remaining) return 0;
+    uint32_t begin=HAL_GetTick();
+    WIFI_Status_t status=WIFI_SendData(0, (const uint8_t *)line + offset, remaining,
+                                      &sent, WIFI_WRITE_TIMEOUT);
+    net_send_last_ms=(uint32_t)(HAL_GetTick()-begin); net_send_calls++;
+    if (net_send_last_ms>net_send_max_ms) net_send_max_ms=net_send_last_ms;
+    if (status != WIFI_STATUS_OK || sent == 0 || sent > remaining) {
+      net_send_failures++; return 0;
+    }
     offset += sent;
   }
   return 1;
@@ -83,7 +92,7 @@ static int SendLine(const char *line, uint16_t length)
 /* Main-context queues: drop oldest DATA when offline; retain EVENT for retry.
  * No sensor bus or Wi-Fi calls in interrupt context. */
 typedef struct { uint32_t seq, ms; int16_t xyz[3]; int32_t gyro[3]; GestureDecision trace; } Sample;
-typedef struct { uint32_t id, ms; GestureKind kind; uint32_t epoch; } Event;
+typedef struct { uint32_t id, ms; GestureKind kind; uint32_t epoch,queued_tick,attempts,decision_lag; } Event;
 static Sample samples[256];
 static Event events[64];
 static unsigned sr, sw, sn, er, ew, en;
@@ -93,7 +102,25 @@ static uint8_t last_clip_reason;
 static uint32_t gesture_total, sample_gaps, don_total, ka_total, unknown_total;
 static StreamMode stream_mode = MODE_DEBUG;
 static CommandBuffer command_buffer;
-static uint32_t last_command_poll, last_heartbeat;
+static uint32_t last_command_poll, last_heartbeat, last_host_command;
+static uint32_t last_diagnostic, recovery_attempt, recovery_dropped;
+typedef struct { uint32_t attempt,stage,start,duration,ok; } RecoveryStage;
+static RecoveryStage recovery_records[32];
+static unsigned recovery_read,recovery_count;
+static void RecordRecovery(uint32_t stage,uint32_t start,int ok) {
+  RecoveryStage record={recovery_attempt,stage,start,(uint32_t)(HAL_GetTick()-start),(uint32_t)(ok!=0)};
+  if (recovery_count==32) { recovery_read=(recovery_read+1)%32; recovery_count--; recovery_dropped++; }
+  recovery_records[(recovery_read+recovery_count)%32]=record; recovery_count++;
+  TERMOUT("RECOVERY attempt=%lu stage=%lu duration=%lu ok=%lu\r\n",
+    (unsigned long)record.attempt,(unsigned long)stage,(unsigned long)record.duration,(unsigned long)record.ok);
+}
+static void SamplingDelay(uint32_t delay);
+static void RecoveryDelay(void) {
+  uint32_t begin=HAL_GetTick();
+  SamplingDelay(3000);
+  RecordRecovery(5,begin,1);
+}
+
 static void QueueSample(uint32_t seq,uint32_t ms,const int16_t *xyz,const int32_t *gyro,const GestureDecision *decision,uint32_t id) {
   gesture_total=id;
   if (decision->cancel_reason) {
@@ -127,7 +154,8 @@ static void QueueSample(uint32_t seq,uint32_t ms,const int16_t *xyz,const int32_
     if (en==64) { events_dropped++; return; }
     uint32_t epoch,clock_tick,clock_sample;
     SwingStream_GetClock(&epoch,&clock_tick,&clock_sample);
-    events[ew]=(Event){id,decision->peak_ms,kind,epoch}; ew=(ew+1)%64; en++;
+    events[ew]=(Event){id,decision->peak_ms,kind,epoch,HAL_GetTick(),0,(uint32_t)(decision->decision_ms-decision->peak_ms)}; ew=(ew+1)%64; en++;
+    if (en>event_queue_high_water) event_queue_high_water=en;
   }
 }
 static void ServiceSamples(void) {
@@ -151,8 +179,14 @@ static int FlushQueues(void) {
   char batch[1100]; unsigned n=0, take=0;
   /* Send events first. Pop only after complete send, enabling reconnect retry. */
   while (en) {
+    events[er].attempts++;
     Event e=events[er];
-    int len=snprintf(batch,sizeof(batch),"EVENT_SYNC,1,%lu,%lu,%lu,%s\n",(unsigned long)e.epoch,(unsigned long)e.id,(unsigned long)e.ms,Gesture_Name(e.kind));
+    uint32_t send_tick=HAL_GetTick();
+    int len=snprintf(batch,sizeof(batch),
+      "EVENT_TIMING,1,%lu,%lu,%lu,%lu,%lu,%u,%lu,%lu\nEVENT_SYNC,1,%lu,%lu,%lu,%s\n",
+      (unsigned long)e.epoch,(unsigned long)e.id,(unsigned long)e.queued_tick,
+      (unsigned long)send_tick,(unsigned long)(uint32_t)(send_tick-e.queued_tick),en,(unsigned long)e.attempts,(unsigned long)e.decision_lag,
+      (unsigned long)e.epoch,(unsigned long)e.id,(unsigned long)e.ms,Gesture_Name(e.kind));
     if (!SendLine(batch,(uint16_t)len)) return 0;
     er=(er+1)%64; en--; ServiceSamples();
   }
@@ -200,6 +234,7 @@ static int HandleCommand(const char *line) {
   int8_t down=0,left=0;
   int dir=line ? Direction_Parse(line,&id,&down,&left) : 0;
   if (dir) {
+    last_host_command=HAL_GetTick();
     if (dir==2) {
       SwingStream_SetDirections(down,left);
       TERMOUT("DIRECTION CONFIG: down=%d left=%d\r\n",(int)down,(int)left);
@@ -210,6 +245,7 @@ static int HandleCommand(const char *line) {
     return length>0 && length<(int)sizeof(ack) && SendLine(ack,(uint16_t)length);
   }
   int result=line ? Mode_Parse(line,&id,&requested) : 0;
+  if (result) last_host_command=HAL_GetTick();
   char reply[96];
   if (result==2 && requested!=stream_mode) {
     stream_mode=requested;
@@ -226,7 +262,10 @@ static int PollCommands(void) {
   if ((uint32_t)(now-last_command_poll)<100U) return 1;
   last_command_poll=now;
   uint8_t data[128]; uint16_t received=0;
+  uint32_t poll_begin=HAL_GetTick();
   WIFI_Status_t result=WIFI_ReceiveData(0,data,sizeof(data),&received,10);
+  uint32_t poll_ms=(uint32_t)(HAL_GetTick()-poll_begin);
+  if (poll_ms>net_poll_max_ms) net_poll_max_ms=poll_ms;
   ServiceSamples();
   if (result!=WIFI_STATUS_OK || received>sizeof(data)) {
     TERMOUT("TCP RX ERROR: reconnecting (status=%d).\r\n",(int)result);
@@ -236,8 +275,8 @@ static int PollCommands(void) {
 }
 static int SendHeartbeat(void) {
   uint32_t now=HAL_GetTick();
-  if ((uint32_t)(now-last_heartbeat)<2000U) return 1;
-  char line[160];
+  if ((uint32_t)(now-last_heartbeat)<1000U) return 1;
+  char line[640];
   int n=snprintf(line,sizeof(line),"STATUS,%lu,%s,%lu,%lu,%lu,%lu\n",
     (unsigned long)now,Mode_Name(stream_mode),(unsigned long)gesture_total,
     (unsigned long)data_dropped,(unsigned long)events_dropped,(unsigned long)sample_gaps);
@@ -249,10 +288,30 @@ static int SendHeartbeat(void) {
     if (extra<=0 || extra>=(int)(sizeof(line)-(unsigned)n)) return 0;
     n+=extra;
   }
+  unsigned report_count=0;
+  while (report_count<recovery_count && report_count<4) {
+    RecoveryStage *r=&recovery_records[(recovery_read+report_count)%32];
+    int extra=snprintf(line+n,sizeof(line)-(unsigned)n,"RECOVERY,1,%lu,%lu,%lu,%lu,%lu,%lu\n",
+      (unsigned long)r->attempt,(unsigned long)r->stage,(unsigned long)r->start,
+      (unsigned long)r->duration,(unsigned long)r->ok,(unsigned long)recovery_dropped);
+    if (extra<=0 || extra>=(int)(sizeof(line)-(unsigned)n)) return 0;
+    n+=extra; report_count++;
+  }
   /* Piggyback the clock pair: no extra blocking Wi-Fi send per heartbeat. */
   if (!SendLine(line,(uint16_t)n)) return 0;
+  recovery_read=(recovery_read+report_count)%32; recovery_count-=report_count;
+  last_heartbeat=now;
+  if ((uint32_t)(now-last_diagnostic)<2000U) return 1;
   n=snprintf(line,sizeof(line),"COUNTS,%lu,%lu,%lu,%lu\n",(unsigned long)now,
     (unsigned long)don_total,(unsigned long)ka_total,(unsigned long)unknown_total);
+  if (n>0 && n<(int)sizeof(line)) {
+    int extra=snprintf(line+n,sizeof(line)-(unsigned)n,"NET_DIAG,1,%lu,%lu,%lu,%lu,%lu,%lu,%u,%u\n",
+      (unsigned long)HAL_GetTick(),(unsigned long)net_send_calls,(unsigned long)net_send_failures,
+      (unsigned long)net_send_last_ms,(unsigned long)net_send_max_ms,(unsigned long)net_poll_max_ms,
+      en,event_queue_high_water);
+    if (extra<=0 || extra>=(int)(sizeof(line)-(unsigned)n)) return 0;
+    n+=extra;
+  }
   if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
   int8_t down,left; SwingStream_GetDirections(&down,&left);
   n=snprintf(line,sizeof(line),"DIRECTION,%d,%d\n",(int)down,(int)left);
@@ -261,7 +320,7 @@ static int SendHeartbeat(void) {
     (unsigned long)accel_clip_samples,(unsigned long)gyro_clip_samples,(unsigned long)clip_cancelled,
     (unsigned long)last_clip_ms,(unsigned)last_clip_reason);
   if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
-  last_heartbeat=now;
+  last_diagnostic=now;
   return 1;
 }
 
@@ -337,25 +396,58 @@ int main(void)
     while (1) HAL_Delay(500);
   }
 #if SWING_USE_PEAK_V1
+#ifdef BOARD_HAND_LEFT
+  TERMOUT("LEFT PEAK PROFILE: +GY=DON -GZ=KA; raw IMU unchanged\r\n");
+#else
   TERMOUT("GESTURE READY: PEAK_V1 IMU6 104Hz start=90dps drop=40dps ratio=1.5 lockout=80ms; fixed +GY=DON +GZ=KA\r\n");
+#endif
 #elif GESTURE_RECOVERY_ENABLED
   TERMOUT("GESTURE READY: DON/KA, IMU6 104Hz +/-8g +/-1000dps; trigger=500mg OR 90dps window=200ms cooldown=250ms quiet=4samples\r\n");
 #else
   TERMOUT("GESTURE READY: TEMP TEST recovery=OFF (cooldown OFF, quiet OFF); window=200ms, direction/classification ON\r\n");
 #endif
   while (1) {
+    recovery_attempt++;
     ServiceSamples();
-    if (WIFI_Init()!=WIFI_STATUS_OK) { SamplingDelay(3000); continue; }
-    ServiceSamples();
-    if (WIFI_Connect(SSID,PASSWORD,WIFI_ECN_WPA2_PSK)!=WIFI_STATUS_OK) {
-      SamplingDelay(3000); continue;
+    uint32_t stage_begin=HAL_GetTick();
+    TERMOUT("RECOVERY BEGIN wifi_init\r\n");
+    WIFI_Status_t stage_status=WIFI_Init();
+    RecordRecovery(2,stage_begin,stage_status==WIFI_STATUS_OK);
+    if (stage_status!=WIFI_STATUS_OK) {
+#ifdef BOARD_HAND_LEFT
+      TERMOUT("LEFT WIFI INIT FAILED\r\n");
+#endif
+      RecoveryDelay(); continue;
     }
     ServiceSamples();
-    if (WIFI_OpenClientConnection(0,WIFI_TCP_PROTOCOL,"SWING",RemoteIP,RemotePORT,0)==WIFI_STATUS_OK) {
+    #ifdef BOARD_HAND_LEFT
+    TERMOUT("LEFT WIFI CONNECTING\r\n");
+#endif
+    stage_begin=HAL_GetTick();
+    TERMOUT("RECOVERY BEGIN ap_join\r\n");
+    stage_status=WIFI_Connect(SSID,PASSWORD,WIFI_ECN_WPA2_PSK);
+    RecordRecovery(3,stage_begin,stage_status==WIFI_STATUS_OK);
+    if (stage_status!=WIFI_STATUS_OK) {
+#ifdef BOARD_HAND_LEFT
+      TERMOUT("LEFT WIFI JOIN FAILED\r\n");
+#endif
+      RecoveryDelay(); continue;
+    }
+    ServiceSamples();
+#ifdef BOARD_HAND_LEFT
+    TERMOUT("LEFT WIFI JOINED; TCP %u.%u.%u.%u:%u\r\n", RemoteIP[0],RemoteIP[1],RemoteIP[2],RemoteIP[3],RemotePORT);
+#endif
+    stage_begin=HAL_GetTick();
+    TERMOUT("RECOVERY BEGIN tcp_connect\r\n");
+    stage_status=WIFI_OpenClientConnection(0,WIFI_TCP_PROTOCOL,"SWING",RemoteIP,RemotePORT,0);
+    RecordRecovery(4,stage_begin,stage_status==WIFI_STATUS_OK);
+    if (stage_status==WIFI_STATUS_OK) {
       TERMOUT("TCP connected; mode=%s, commands enabled.\r\n",Mode_Name(stream_mode));
       memset(&command_buffer,0,sizeof(command_buffer));
       last_command_poll=HAL_GetTick()-100U;
-      last_heartbeat=HAL_GetTick()-2000U;
+      last_heartbeat=HAL_GetTick()-1000U;
+      last_diagnostic=HAL_GetTick()-2000U;
+      last_host_command=HAL_GetTick();
       BSP_LED_Off(LED2);
 #if SWING_USE_PEAK_V1
       char info[160];
@@ -374,6 +466,10 @@ int main(void)
       if (SendLine(info,(uint16_t)strlen(info))) {
         while (1) {
         ServiceSamples();
+        if ((uint32_t)(HAL_GetTick()-last_host_command)>=6000U) {
+          TERMOUT("HOST LEASE TIMEOUT: resetting Wi-Fi and reconnecting\r\n");
+          break;
+        }
         if (!PollCommands()) break;
         ServiceSamples();
         if (!FlushQueues() || !SendHeartbeat()) break;
@@ -382,10 +478,14 @@ int main(void)
       }
     }
     BSP_LED_On(LED2);
-    WIFI_CloseClientConnection(0);
+    /* Avoid further AT commands on an unresponsive/desynchronized module.
+     * Reset only Wi-Fi: retain MCU clock, detector configuration and event retry queue. */
+    stage_begin=HAL_GetTick();
+    TERMOUT("RECOVERY BEGIN wifi_reset\r\n");
+    int reset_status=SPI_WIFI_ResetModule();
+    RecordRecovery(1,stage_begin,reset_status==0);
     ServiceSamples();
-    WIFI_Disconnect();
-    SamplingDelay(3000);
+    RecoveryDelay();
   }
 
 }

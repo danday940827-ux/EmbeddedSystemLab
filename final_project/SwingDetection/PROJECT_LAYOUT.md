@@ -1,6 +1,6 @@
 # 檔案用途與版本對照
 
-目前更新：2026-12-15 **v1.1 / 104 Hz / TAIKO_PEAK_V1 / 正反峰比 1.0**，仍預設 RECEIVE，另可選新版 BOARD_CLOCK 同步。資料夾整理保留 CubeIDE 專案、Python 匯入與資料位置；後續偵測／遊戲改動詳見 [v1.0 完成紀錄](docs/current/V1_0_RELEASE.md)。
+目前更新：2026-12-16 **v1.2 / 104 Hz / TAIKO_PEAK_V1 / 正反峰比 1.0**，仍預設 RECEIVE，另可選新版 BOARD_CLOCK 同步。資料夾整理保留 CubeIDE 專案、Python 匯入與資料位置；雙手、熱點與連線恢復詳見 [v1.2紀錄](docs/current/V1_2_RELEASE.md)。
 
 ## 先看哪裡
 
@@ -48,3 +48,13 @@
 | `.build-workspace/`、`**/Debug/`、`**/Release/`、`*.log`、`tests/*.exe`、`*.o` | 建置／測試產物 | 不是歷史原始碼；本次不刪除 |
 
 這些私人設定、錄製與產物原則上由 `.gitignore` 排除。歷史文件中的門檻、校正、延遲與測試數字只適用其記錄版本。
+
+## v1.2 新增位置
+
+- `Inc/board_profile*.h`：共用選手與左右手本機目的地設定範例；真實 *_local.h 忽略提交。
+- `STM32CubeIDE/Debug_Left` / `Debug_Right`：分開輸出，不提交產物。
+- `host/start_gui_left.cmd`：左手8003，原始錄製放 recordings/left。
+- `host/taiko_board.DualBoardLink`：兩個獨立BoardLink，遊戲共用判定。
+- `host/performance_log.py`、`analyze_performance.py`：傳輸／畫面／恢復階段診斷；taiko_logs仍不提交。
+- `test_dual_board.py`、`test_heartbeat_recovery.py`、`test_transport_diagnostics.py`：雙手、心跳與診斷回歸。
+- `tests/test_hand_polarity.c`、`build_wifi_io_timeout_test.py`：左右手極性與實際SPI函式故障注入。

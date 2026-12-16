@@ -18,4 +18,4 @@ homeworks
 
 ## Final Project
 
-- [SwingDetection — 空中 DON／KA 手勢辨識](final_project/README.md)：**v1.1 時間同步與延遲補判更新**，104 Hz Peak V1／比例 1.0，仍預設 RECEIVE；新版 BOARD_CLOCK 已實測 Demo 40 全良並成功補判晚到事件。見 [v1.1 成果、限制與展示版規劃](final_project/SwingDetection/docs/current/V1_1_RELEASE.md)，另保留 [v1.0 兩首全良基準](final_project/SwingDetection/docs/current/V1_0_RELEASE.md) 與 [檔案對照](final_project/SwingDetection/PROJECT_LAYOUT.md)。
+- [SwingDetection — 空中 DON／KA 手勢辨識](final_project/README.md)：**v1.2雙手操作與手機熱點展示基準**，右手沿用單手偵測、左手GZ反轉，各自同步與校正，加入心跳恢復與診斷。雙手Demo40全良、忍者冒險46全良；詳見 [v1.2成果與限制](final_project/SwingDetection/docs/current/V1_2_RELEASE.md)、[發布驗證](final_project/SwingDetection/docs/current/V1_2_VALIDATION.md)。保留[v1.1](final_project/SwingDetection/docs/current/V1_1_RELEASE.md)與[v1.0](final_project/SwingDetection/docs/current/V1_0_RELEASE.md)。

@@ -1,5 +1,6 @@
 """The game's board link: the team's TCP Receiver plus clock sync, dedup, event mode and direction restore."""
 import queue
+from collections import deque
 from pathlib import Path
 
 from direction_profile import load_profile
@@ -18,6 +19,7 @@ class BoardLink:
     """One board connection for the game's whole life. poll() once per frame."""
 
     def __init__(self, port: int, profile_path: Path = DIRECTION_PROFILE, host: str = '0.0.0.0', *, device_id: str = 'single', hand: str = 'right'):
+        self.transport_diagnostics = deque(maxlen=2048)
         self.port = port
         self.events = queue.Queue()
         self.receiver = Receiver(host, port, self.events, device_id=device_id, hand=hand)
@@ -30,6 +32,7 @@ class BoardLink:
         self.last_board_ms: int | None = None
         self.address: str | None = None  # 'host:port' while listening
         self.error: str | None = None    # why listening failed
+        self.heartbeat_delayed = False
         self.connected = False
         self.mode: str | None = None
         self.classifier: str | None = None
@@ -85,6 +88,8 @@ class BoardLink:
     def warning(self) -> str:
         """What went wrong with the board's direction calibration, for the status line. The board's mode is
         shown there on its own."""
+        if self.heartbeat_delayed:
+            return "連線延遲：超過 3 秒未收到心跳"
         if self.timing_error:
             return self.timing_error
         if self.restore_error:
@@ -97,6 +102,8 @@ class BoardLink:
         return ''
 
     def _handle(self, kind, value, stamp, generation=0) -> BoardHit | None:
+        if kind in ('event_timing', 'net_diag', 'connected', 'disconnected', 'error', 'heartbeat_timeout', 'heartbeat_delayed', 'heartbeat_recovered', 'recovery_stage'):
+            self.transport_diagnostics.append((kind, stamp, generation, value))
         match kind:
             case 'listening':
                 self.address = value
@@ -106,6 +113,7 @@ class BoardLink:
             case 'connected':
                 # Keep self.seen and self.sync: the board clock runs on across a reconnect. Both reset only
                 # when board time goes backward, which means the board rebooted.
+                self.heartbeat_delayed = False
                 self.connected = True
                 self.timing_error = ''
                 self.last_peak_lead_ms = None
@@ -113,6 +121,13 @@ class BoardLink:
                 self.restore_attempted = False
                 self.restore_error = ''
                 self.receiver.send_command('SET_MODE', 'EVENT_ONLY')
+            case 'heartbeat_delayed':
+                self.heartbeat_delayed = True
+            case 'heartbeat_recovered':
+                self.heartbeat_delayed = False
+            case 'heartbeat_timeout':
+                self.heartbeat_delayed = False
+                self.timing_error = '心跳逾時，等待板子重新連線'
             case 'disconnected':
                 self.connected = False
                 self.mode = self.pending_direction = None
@@ -198,3 +213,37 @@ class BoardLink:
         if self.pending_direction[1] is not None:
             self.restore_error = reason
         self.pending_direction = None
+
+class DualBoardLink:
+    """Two independent board links sharing the host monotonic time base."""
+    def __init__(self, right_port=8002, left_port=8003, *, host='0.0.0.0'):
+        if right_port == left_port and right_port != 0:
+            raise ValueError('Left and right ports must differ')
+        self.right = BoardLink(right_port, host=host, device_id='right', hand='right')
+        self.left = BoardLink(left_port, profile_path=Path(__file__).resolve().parent / 'direction_settings_left.json',
+                              host=host, device_id='left', hand='left')
+        self.links = (self.right, self.left)
+
+    def start(self):
+        for link in self.links:
+            link.start()
+
+    def stop(self):
+        for link in self.links:
+            link.stop()
+
+    def poll(self):
+        hits = [hit for link in self.links for hit in link.poll()]
+        return sorted(hits, key=lambda hit: hit.host_ms[Align.RECEIVE])
+
+    @property
+    def connected(self):
+        return any(link.connected for link in self.links)
+
+    @property
+    def sample_clock_ready(self):
+        return any(link.connected and link.sample_clock_ready for link in self.links)
+
+    @property
+    def warning(self):
+        return ' / '.join(f'{name}：{link.warning}' for name, link in zip(('右手', '左手'), self.links) if link.warning)

@@ -27,6 +27,23 @@ def uint32(text):
 
 
 def parse_message(line):
+    if line.startswith(b'RECOVERY,'):
+        fields = line.decode('ascii').strip().split(',')
+        if len(fields) != 8 or fields[1] != '1':
+            raise ValueError('Invalid recovery diagnostic')
+        values = tuple(uint32(v) for v in fields[2:])
+        if values[1] not in (1,2,3,4,5) or values[4] not in (0,1):
+            raise ValueError('Invalid recovery stage/status')
+        return 'recovery_stage', values
+
+    if line.startswith((b'EVENT_TIMING,', b'NET_DIAG,')):
+        fields = line.decode('ascii').strip().split(',')
+        expected = 10
+        if len(fields) != expected or fields[1] != '1':
+            raise ValueError('Invalid transport diagnostics')
+        values = tuple(uint32(v) for v in fields[2:])
+        return ('event_timing' if fields[0] == 'EVENT_TIMING' else 'net_diag'), values
+
     if line.startswith(b'SAMPLE_CLOCK,'):
         fields = line.decode('ascii').strip().split(',')
         if len(fields) != 5 or fields[1] != '1':
@@ -145,6 +162,7 @@ def parse_message(line):
 
 
 def receive(conn):
+    command_id = 0
     buffer = bytearray()
     previous = None
     while True:
@@ -164,10 +182,14 @@ def receive(conn):
             except (ValueError, UnicodeError) as exc:
                 print(f'Invalid sample: {exc}', flush=True)
                 continue
+            if kind == 'board_status':
+                command_id = command_id % 0xFFFFFFFF + 1
+                conn.sendall(f'CMD,{command_id},GET_MODE\n'.encode('ascii'))
             if kind in ('motion', 'swing', 'don', 'ka'):
-                print(f'{kind.upper()}: event={value[0]} board_time={value[1]} ms', flush=True)
+                ident, peak = value
+                print(f'{kind.upper()}: event={ident} board_time={peak} ms', flush=True)
                 continue
-            if kind in ('mode_ack', 'command_error', 'board_status', 'sensor_info', 'imu', 'classifier_info', 'gesture_counts', 'direction_status', 'direction_ack', 'diagnostics', 'trace_config', 'candidate_trace'):
+            if kind in ('recovery_stage', 'event_timing', 'net_diag', 'sample_clock', 'mode_ack', 'command_error', 'board_status', 'sensor_info', 'imu', 'classifier_info', 'gesture_counts', 'direction_status', 'direction_ack', 'diagnostics', 'trace_config', 'candidate_trace'):
                 print(f'{kind.upper()}: {value}', flush=True)
                 continue
             seq, ms, x, y, z = value

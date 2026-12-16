@@ -332,6 +332,7 @@ static int wait_spi_tx_event(int timeout)
 int16_t SPI_WIFI_ReceiveData(uint8_t *pData, uint16_t len, uint32_t timeout)
 {
   int16_t length = 0;
+  uint32_t io_start=HAL_GetTick();
   uint8_t tmp[2];
 
   WIFI_DISABLE_NSS();
@@ -348,6 +349,12 @@ int16_t SPI_WIFI_ReceiveData(uint8_t *pData, uint16_t len, uint32_t timeout)
   SPI_WIFI_DelayUs(15);
   while (WIFI_IS_CMDDATA_READY())
   {
+    if ((uint32_t)(HAL_GetTick()-io_start)>=timeout) {
+      HAL_SPI_Abort(&hspi);
+      WIFI_DISABLE_NSS(); UNLOCK_SPI();
+      return ES_WIFI_ERROR_SPI_FAILED;
+    }
+
     if ((length < len) || (!len))
     {
       spi_rx_event = 1;
@@ -357,7 +364,12 @@ int16_t SPI_WIFI_ReceiveData(uint8_t *pData, uint16_t len, uint32_t timeout)
         return ES_WIFI_ERROR_SPI_FAILED;
       }
 
-      wait_spi_rx_event(timeout);
+      uint32_t elapsed=(uint32_t)(HAL_GetTick()-io_start);
+      if (elapsed>=timeout || wait_spi_rx_event(timeout-elapsed)<0) {
+        HAL_SPI_Abort(&hspi);
+        WIFI_DISABLE_NSS(); UNLOCK_SPI();
+        return ES_WIFI_ERROR_SPI_FAILED;
+      }
 
       pData[0] = tmp[0];
       pData[1] = tmp[1];
@@ -392,6 +404,7 @@ int16_t SPI_WIFI_ReceiveData(uint8_t *pData, uint16_t len, uint32_t timeout)
 int16_t SPI_WIFI_SendData(const uint8_t *pdata, uint16_t len, uint32_t timeout)
 {
   uint8_t Padding[2];
+  uint32_t io_start=HAL_GetTick();
 
   if (wait_cmddata_rdy_high(timeout) < 0)
   {
@@ -412,7 +425,12 @@ int16_t SPI_WIFI_SendData(const uint8_t *pdata, uint16_t len, uint32_t timeout)
       UNLOCK_SPI();
       return ES_WIFI_ERROR_SPI_FAILED;
     }
-    wait_spi_tx_event(timeout);
+    uint32_t elapsed=(uint32_t)(HAL_GetTick()-io_start);
+    if (elapsed>=timeout || wait_spi_tx_event(timeout-elapsed)<0) {
+      HAL_SPI_Abort(&hspi);
+      WIFI_DISABLE_NSS(); UNLOCK_SPI();
+      return ES_WIFI_ERROR_SPI_FAILED;
+    }
   }
 
   if (len & 1)
@@ -427,7 +445,12 @@ int16_t SPI_WIFI_SendData(const uint8_t *pdata, uint16_t len, uint32_t timeout)
       UNLOCK_SPI();
       return ES_WIFI_ERROR_SPI_FAILED;
     }
-    wait_spi_tx_event(timeout);
+    uint32_t elapsed=(uint32_t)(HAL_GetTick()-io_start);
+    if (elapsed>=timeout || wait_spi_tx_event(timeout-elapsed)<0) {
+      HAL_SPI_Abort(&hspi);
+      WIFI_DISABLE_NSS(); UNLOCK_SPI();
+      return ES_WIFI_ERROR_SPI_FAILED;
+    }
   }
   return len;
 }

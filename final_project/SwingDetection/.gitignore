@@ -30,3 +30,12 @@ host/taiko_local.json
 host/taiko_local.json.tmp
 host/taiko_local.json.bak*
 host/taiko_logs/
+
+**/Debug_Left/
+**/Debug_Right/
+**/board_profile_left_local.h
+host/direction_settings_left.json*
+
+.build-workspace-left/
+
+**/board_profile_right_local.h

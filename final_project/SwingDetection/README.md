@@ -1,10 +1,19 @@
-# SwingDetection v1.1 — 空中 DON／KA 揮擊偵測與太鼓遊戲
+# SwingDetection v1.2 — 空中 DON／KA 揮擊偵測與太鼓遊戲
+
+**2026-12-16 v1.2：雙手操作與手機熱點展示基準。** 右手8002、左手8003，各自同步與校正；右手偵測參數保留，左手只反轉偵測GZ。加入心跳恢復與傳輸診斷；手機熱點已完成雙手Demo40全良、忍者冒險46全良。忍者冒險音樂增益37.5%。成果、限制及發布狀態見 [v1.2更新紀錄](docs/current/V1_2_RELEASE.md)，操作見 [雙手遊戲](docs/current/DUAL_HAND_GAME.md) 與 [熱點設定](docs/current/HOTSPOT_TRIAL.md)。
+
+新安裝仍預設RECEIVE，現有校正保留；上述實測使用BOARD_CLOCK。手機近距離配置已改善穩定性，仍有環境與擺位限制，不保證零斷線。
+
+**同伴操作重點：手機熱點靠近兩板並避免遮蔽；新版連線檢查在3秒提示延遲、5秒判定失聯，板子會嘗試重連。** 先看[連線提示與擺放](docs/current/DUAL_HAND_GAME.md#同伴先看連線提示與擺放)，遇到停頓先查連線，不先改偵測門檻。
+
+## v1.1與單手歷史基準
+
 
 **2026-12-15 v1.1：時間同步與延遲補判更新。** 新增共用 TCP／事件架構及取樣時間→MCU→遊戲映射；使用者新版 Demo 40 全良，晚到事件成功補判。**維持開發版與 RECEIVE 預設**，BOARD_CLOCK 可選用；未消除傳輸延遲。成果、限制及未來展示版精簡規劃見 **[v1.1 更新紀錄](docs/current/V1_1_RELEASE.md)**。
 
 **第一階段完成版：2026-12-13。** B-L475E-IOT01A1 以 104 Hz 六軸 FIFO 取樣，板端 Peak V1 辨識 DON／KA，透過 Wi-Fi／TCP 連接 Python GUI 與太鼓遊戲。
 
-**現行基準：正反峰比 1.0（SWING_PEAK_RATIO_PROFILE=1），遊戲使用 RECEIVE（收到時間）並依電腦校正。** 使用者實測 Demo 40/40 全良、Ninja Adventure 46/46 全良；結算截圖、固定設定與限制見 **[v1.0 完成紀錄](docs/current/V1_0_RELEASE.md)**。一般搬動誤觸與板子時間同步問題仍保留，並非所有動作的準確率保證。
+**v1.0 單手歷史基準：正反峰比 1.0（SWING_PEAK_RATIO_PROFILE=1），遊戲使用 RECEIVE（收到時間）並依電腦校正。** 使用者實測 Demo 40/40 全良、Ninja Adventure 46/46 全良；結算截圖、固定設定與限制見 **[v1.0 完成紀錄](docs/current/V1_0_RELEASE.md)**。一般搬動誤觸與板子時間同步問題仍保留，並非所有動作的準確率保證。
 
 [最新版指南](docs/current/README.md) · [檔案／版本對照](PROJECT_LAYOUT.md) · [歷史文件](docs/archive/README.md) · [研究筆記](docs/research/README.md)。原始 Lab 保留；舊指南的參數不可直接混用。
 
@@ -12,7 +21,7 @@
 
 - 固定**右手、板面朝上、USB 向左**的握法，先以相同握法測試。
 - **建議配合手腕轉動，像拿鼓棒空揮。** DON 下揮、KA 左揮時，讓板子有清楚的旋轉脈衝，再自然回位；不需要猛甩或碰撞物體。
-- 新版事件偵測主要看**角速度（陀螺儀）**：固定板軸 **+GY → DON、+GZ → KA**。不是直接判定世界座標的上下左右。
+- 新版事件偵測主要看**角速度（陀螺儀）**：右手板軸 **+GY → DON、+GZ → KA**（左手v1.2為−GZ → KA）。不是直接判定世界座標的上下左右。
 - 手腕幾乎不轉、只把板子平移，即使移動很大也可能漏判。翻面、換手或更改安裝方向，也不能假設仍有相同分類。
 - **本版不使用舊的加速度方向校正。** GUI 顯示「峰值實驗 V1」時，不需重做舊方向校正。六軸仍持續取樣與錄製，加速度保留作分析及超限保護。
 
@@ -43,7 +52,7 @@ LSM6DSL 六軸 FIFO（104 Hz）
 | 主軸判定 | GY/GZ 平方幅度中，主軸占比至少 55% |
 | 已接受峰值間隔 | 至少 80 ms；不是等待完全靜止 |
 | 未確認峰逾時 | 400 ms；不是固定等待 400 ms 才發事件 |
-| 分類 | 固定 +GY=DON、+GZ=KA，不套用舊方向 gate |
+| 分類 | 右手 +GY=DON、+GZ=KA；左手 −GZ=KA，不套用舊方向 gate |
 | 保護 | 飽和、取樣間斷／FIFO 異常重設證據，避免跨缺口串接 |
 
 實作：[peak_detector.h](firmware/Projects/B-L475E-IOT01A/Applications/WiFi/WiFi_Client_Server/Inc/peak_detector.h)。仍使用固定 gyro bias，沒有自動姿態融合或即時偏移校正。
@@ -55,8 +64,8 @@ LSM6DSL 六軸 FIFO（104 Hz）
 1. CubeIDE → File → Import → General → Existing Projects into Workspace，選：
    `firmware/Projects/B-L475E-IOT01A/Applications/WiFi/WiFi_Client_Server/STM32CubeIDE`。
    匯入 **SwingDetection**，保留完整 firmware 結構，不要勾 Copy projects into workspace。
-2. 在同一應用程式的 `Inc`，複製 `wifi_config.example.h` 為 `wifi_config_local.h`，填自己的 **2.4 GHz WPA2** Wi-Fi 名稱與密碼。真實憑證不在 repo。
-3. 修改 `Src/main.c` 的 `RemoteIP` 為**接收電腦在同一區域網路的 IPv4**，port 維持 `8002`。電腦可接同一路由器的有線或 Wi-Fi；程式內預設 IP 只是開發範例，請勿直接沿用。
+2. 雙手完整設定優先依 [熱點／左右手建置指南](docs/current/HOTSPOT_TRIAL.md)；下方單手路徑仍保留相容。在同一應用程式的 `Inc`，複製 `wifi_config.example.h` 為 `wifi_config_local.h`，填自己的 **2.4 GHz WPA2** Wi-Fi 名稱與密碼。真實憑證不在 repo。
+3. 使用 `Inc/board_profile_left_local.h`／`board_profile_right_local.h` 的 `BOARD_REMOTE_IP` 指定**接收電腦在同一區域網路的 IPv4**，右手port為`8002`、左手`8003`。電腦可接同一路由器的有線或 Wi-Fi；程式內預設 IP 只是開發範例，請勿直接沿用。
 4. 支援資料的 USB 線接板子 **ST-LINK 接口**。CubeIDE Refresh（F5）→ Build → Run 燒錄 `Debug/SwingDetection.elf`；若用 Debug，按 Resume（F8）。
 5. 電腦只開一個接收器，允許其 Python 在對應網路通過防火牆。先開接收，再重置板子。
 

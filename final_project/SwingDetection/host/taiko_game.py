@@ -15,7 +15,8 @@ from pathlib import Path
 import pygame
 
 import taiko_sound
-from taiko_board import BoardLink
+from performance_log import PerformanceLog
+from taiko_board import BoardLink, DualBoardLink
 from taiko_core import (BOARD_MIN_GAP_MS, CAL_BEAT_MS, CAL_BPM, CAL_HITS, KEY, Align, Calibration, Chart, Grade, Hit,
                         Judge, Kind, board_song_ms, chart_warnings, nearest_dt, parse_tja, pick)
 
@@ -34,7 +35,7 @@ PX_PER_MS = 0.45
 LEAD_IN_MS = 2000
 FLASH_MS, BURST_MS, POPUP_MS = 160, 220, 450
 DRUM_R = 60
-STATUS_H = 30
+STATUS_H = 54
 DETAIL_X = 632  # the select screen's right column
 
 KEYS = {pygame.K_f: Kind.DON, pygame.K_j: Kind.DON, pygame.K_d: Kind.KA, pygame.K_k: Kind.KA}
@@ -76,21 +77,27 @@ class Config:
     align: Align = Align.RECEIVE  # v1.0 validated path; board-clock sync remains experimental
     board_grace_ms: float = 400.0
     port: int = 8002
+    left_port: int = 8003
+    left_board_offset_ms: dict[Align, float] = field(default_factory=lambda: {Align.RECEIVE: 230.0, Align.BOARD_CLOCK: 0.0})
+
+    def offsets_for(self, hand):
+        return self.left_board_offset_ms if hand == "left" else self.board_offset_ms
 
     def offset_ms(self, column) -> float:
         return self.key_offset_ms if column == KEY else self.board_offset_ms[column]
 
-    def calibrated(self, offsets) -> 'Config':
+    def calibrated(self, offsets, hand='right') -> 'Config':
         """Calibrated offsets replace the current ones, column by column."""
         def value(column):
-            return round(offsets[column], 1) if column in offsets else self.offset_ms(column)
-        return dataclasses.replace(self, key_offset_ms=value(KEY), board_offset_ms={a: value(a) for a in Align})
+            return round(offsets[column], 1) if column in offsets else (self.key_offset_ms if column == KEY else self.offsets_for(hand)[column])
+        board_key = "left_board_offset_ms" if hand == "left" else "board_offset_ms"
+        return dataclasses.replace(self, key_offset_ms=value(KEY), **{board_key: {a: value(a) for a in Align}})
 
     def uncalibrated(self) -> 'Config':
         """Every calibrated value back to its default; the timing method, grace and port stay."""
         default = Config()
         return dataclasses.replace(self, visual_offset_ms=default.visual_offset_ms, key_offset_ms=default.key_offset_ms,
-                                   board_offset_ms=default.board_offset_ms)
+                                   board_offset_ms=default.board_offset_ms, left_board_offset_ms=default.left_board_offset_ms)
 
 
 def _port(value) -> int:
@@ -107,6 +114,8 @@ CONFIG_KEYS = {
     'align': Align,
     'board_grace_ms': float,
     'port': _port,
+    'left_port': _port,
+    'left_board_offset_ms': lambda v: {a: float(v.get(a.value, Config().left_board_offset_ms[a])) for a in Align},
 }
 
 
@@ -135,7 +144,13 @@ def load_config(path: Path) -> Config:
         if not math.isfinite(value) or abs(value) > 1000:
             print(f'{path.name}: ignoring implausible {align.value} calibration {value}; recalibrate with C')
             offsets[align] = Config().board_offset_ms[align]
-    config = dataclasses.replace(config, board_offset_ms=offsets)
+    left_offsets = dict(config.left_board_offset_ms)
+    for align, value in left_offsets.items():
+        if not math.isfinite(value) or abs(value) > 1000:
+            left_offsets[align] = Config().left_board_offset_ms[align]
+    if config.left_port == config.port:
+        config = dataclasses.replace(config, left_port=8003 if config.port != 8003 else 8002)
+    config = dataclasses.replace(config, board_offset_ms=offsets, left_board_offset_ms=left_offsets)
     print(f'{path.name}: {config_json(config)}')
     return config
 
@@ -148,6 +163,8 @@ def config_json(config: Config) -> dict:
         'align': config.align.value,
         'board_grace_ms': config.board_grace_ms,
         'port': config.port,
+        'left_port': config.left_port,
+        'left_board_offset_ms': {a.value: ms for a, ms in config.left_board_offset_ms.items()},
     }
 
 
@@ -196,6 +213,7 @@ def load_track(chart: Chart):
     else:
         wav = taiko_sound.metronome_wav(chart.bpm, chart.first_measure_ms, chart.end_ms)
         pygame.mixer.music.load(io.BytesIO(wav), 'wav')
+    pygame.mixer.music.set_volume(0.375 if path is not None and path.name == 'ninja-adventure-2.ogg' else 1.0)
 
 
 def init_audio():
@@ -256,6 +274,7 @@ class Game:
         self.link = link
         self.config_path = config_path
         self.log_dir = log_dir
+        self.performance = PerformanceLog(log_dir, enabled=False)
         self.selected = 0
 
     def update_config(self, config: Config):
@@ -298,7 +317,7 @@ class SongClock:
 
 
 LOG_FIELDS = ('wall_time', 'event_id', 'kind', 'peak_ms', 'recv_host_ms', 'song_ms_receive', 'song_ms_board_clock',
-              'dt_receive', 'dt_board_clock', 'align', 'grade', 'device_id', 'hand', 'generation', 'sample_epoch')
+              'dt_receive', 'dt_board_clock', 'align', 'grade', 'device_id', 'hand', 'generation', 'sample_epoch', 'processed_host_ms', 'host_queue_ms')
 
 
 class BoardLog:
@@ -318,6 +337,7 @@ class BoardLog:
             self._writer = csv.writer(self._file)
             self._writer.writerow(LOG_FIELDS)
         dts = {a: None if t is None else nearest_dt(self.chart.notes, hit.kind, t) for a, t in times.items()}
+        processed_ms = time.perf_counter() * 1000
         self._writer.writerow([
             datetime.now().isoformat(timespec='milliseconds'), hit.event_id, hit.kind.name, hit.peak_ms,
             csv_ms(hit.host_ms[Align.RECEIVE]), csv_ms(times[Align.RECEIVE]), csv_ms(times[Align.BOARD_CLOCK]),
@@ -325,6 +345,7 @@ class BoardLog:
             judged[1].name if judged else '',
             hit.device_id, hit.hand, hit.generation,
             '' if hit.sample_epoch is None else hit.sample_epoch,
+            csv_ms(processed_ms), csv_ms(max(0, processed_ms-hit.host_ms[Align.RECEIVE])),
         ])
         self._file.flush()
 
@@ -504,7 +525,7 @@ class SelectScene:
 
     def draw_reset_question(self, surface):
         config, default = self.game.config, Config().uncalibrated()
-        box = pygame.Rect(0, 0, 860, 360)
+        box = pygame.Rect(0, 0, 860, 430)
         box.center = (W // 2, (H - STATUS_H) // 2)
         pygame.draw.rect(surface, (40, 36, 50), box, border_radius=12)
         pygame.draw.rect(surface, AMBER, box, 2, border_radius=12)
@@ -512,11 +533,12 @@ class SelectScene:
         draw_text(surface, '要把校正值全部改回預設嗎？', 32, WHITE, (x, y))
         rows = [('打擊延遲（鍵盤）', config.key_offset_ms, default.key_offset_ms)]
         rows += [(f'打擊延遲（板子，{ALIGN_NAMES[a]}）', config.board_offset_ms[a], default.board_offset_ms[a]) for a in Align]
+        rows += [(f'打擊延遲（左手，{ALIGN_NAMES[a]}）', config.left_board_offset_ms[a], default.left_board_offset_ms[a]) for a in Align]
         rows.append(('聲音畫面偏移', config.visual_offset_ms, default.visual_offset_ms))
         for row, (name, now, then) in enumerate(rows):
             draw_text(surface, f'{name}　{now:+.0f} ms → {then:+.0f} ms', 24, WHITE, (x, y + 60 + 36 * row))
-        draw_text(surface, '板子計時方式不會改。原本的值會備份成 taiko_local.json.bak', 22, DIM, (x, y + 218))
-        draw_text(surface, 'Enter 改回預設　Esc 取消', 26, AMBER, (x, y + 262))
+        draw_text(surface, '板子計時方式不會改。原本的值會備份成 taiko_local.json.bak', 22, DIM, (x, y + 300))
+        draw_text(surface, 'Enter 改回預設　Esc 取消', 26, AMBER, (x, y + 344))
 
     def draw_details(self, surface, entry):
         x, y = DETAIL_X, 164
@@ -548,8 +570,7 @@ class SelectScene:
         draw_text(surface, f'板子計時方式　{ALIGN_CHOICES[config.align]}', 26, WHITE, (x, y))
         label = draw_text(surface, '打擊延遲　', 22, DIM, (x, y + 42))
         draw_text(surface, f'鍵盤 {config.key_offset_ms:+.0f} ms', 22, DIM, label.topright)
-        draw_text(surface, f'板子 {clock:+.0f} ms（{ALIGN_NAMES[Align.BOARD_CLOCK]}）／ '
-                           f'{receive:+.0f} ms（{ALIGN_NAMES[Align.RECEIVE]}）', 22, DIM, (label.right, y + 70))
+        draw_text(surface, f'右手 {config.board_offset_ms[config.align]:+.0f} ms ／ 左手 {config.left_board_offset_ms[config.align]:+.0f} ms（目前計時）', 22, DIM, (label.right, y + 70))
         draw_text(surface, f'聲音畫面偏移　{config.visual_offset_ms:+.0f} ms', 22, DIM, (x, y + 102))
 
 
@@ -577,7 +598,7 @@ class PlayScene:
         now = self.clock.now_ms()
         config = self.game.config
         for board_hit in board_hits:
-            times = board_song_ms(board_hit, self.clock.origin_ms, config.board_offset_ms)
+            times = board_song_ms(board_hit, self.clock.origin_ms, config.offsets_for(board_hit.hand))
             t, used = pick(times, config.align)
             self.fallbacks += used is not config.align
             judged = self.session.hit(Hit(t, board_hit.kind, 'board'), now)
@@ -660,7 +681,8 @@ class CalibrationScene:
     Board receipt feedback is immediate; numerical calibration still uses event times.
     A source saves its trimmed mean raw offset the moment it is done."""
 
-    def __init__(self, game: Game, clock=time.perf_counter):
+    def __init__(self, game: Game, clock=time.perf_counter, hand="right"):
+        self.hand = hand
         self.game = game
         self.before = game.config
         self.cal = Calibration()
@@ -670,16 +692,18 @@ class CalibrationScene:
         self.hits: list[tuple[float, str]] = []  # (song ms, source) of every hit, for its ripple
         self.label = (-math.inf, '', WHITE)  # (when, text, color) of the last hit that landed on a click
         # A corrupt old receive offset must not move calibration several beats into the future.
-        self.cal_offsets = dict(game.config.board_offset_ms)
+        self.cal_offsets = dict(game.config.offsets_for(self.hand))
         for align, value in self.cal_offsets.items():
             if not math.isfinite(value) or abs(value) > 1000:
                 self.cal_offsets[align] = Config().board_offset_ms[align]
         self.feedback = {Kind.DON: -math.inf, Kind.KA: -math.inf}
 
     def on_key(self, key):
+        if key in (pygame.K_l, pygame.K_r):
+            return CalibrationScene(self.game, self.clock.clock, hand="left" if key == pygame.K_l else "right")
         if key in (pygame.K_ESCAPE, pygame.K_SPACE):
             pygame.mixer.music.stop()
-            return SelectScene(self.game) if key == pygame.K_ESCAPE else CalibrationScene(self.game, self.clock.clock)
+            return SelectScene(self.game) if key == pygame.K_ESCAPE else CalibrationScene(self.game, self.clock.clock, hand=self.hand)
         if key in KEYS:
             hit_sounds()[KEYS[key]].play()
             now = self.clock.now_ms()
@@ -698,7 +722,7 @@ class CalibrationScene:
         self.label = (now_ms, offset_text(shown_ms - click * CAL_BEAT_MS), color)
         if self.cal.done(columns[0]):
             means = {column: mean for column in columns if (mean := self.cal.trimmed_mean(column)) is not None}
-            self.game.update_config(self.game.config.calibrated(means))
+            self.game.update_config(self.game.config.calibrated(means, hand=self.hand))
             # Keep clicking after one source is done, so the player can go on to calibrate the other.
             if all(self.cal.done(cols[0]) for _, cols, _ in CAL_SOURCES.values()):
                 pygame.mixer.music.stop()
@@ -709,6 +733,8 @@ class CalibrationScene:
         now = self.clock.now_ms()
         origin, config = self.clock.origin_ms, self.game.config
         for board_hit in board_hits:
+            if board_hit.hand != self.hand:
+                continue
             # No hit sound for board swings here: hearing it ~250 ms late would pull the player off the beat.
             times = board_song_ms(board_hit, origin, self.cal_offsets)
             # Receipt feedback is independent of historical judging/calibration timestamps.
@@ -726,13 +752,13 @@ class CalibrationScene:
         kept = [h for i, h in enumerate(hits) if i not in dropped]
         return [f'去掉最快和最慢各一下，其餘 {len(kept)} 下平均 {mean:+.0f} ms',
                 f'這 {len(kept)} 下最多相差 {max(kept) - min(kept):.0f} ms　'
-                f'設定從 {self.before.offset_ms(column):+.0f} 改成 {self.game.config.offset_ms(column):+.0f} ms']
+                f'設定從 {(self.before.key_offset_ms if column == KEY else self.before.offsets_for(self.hand)[column]):+.0f} 改成 {(self.game.config.key_offset_ms if column == KEY else self.game.config.offsets_for(self.hand)[column]):+.0f} ms']
 
     def draw(self, surface, now_ms):
         cal = self.cal
         seen_ms = now_ms - self.game.config.visual_offset_ms  # the song time the ripples are drawn at
         surface.fill(BG)
-        draw_text(surface, '打擊延遲校正', 56, WHITE, (64, 36))
+        draw_text(surface, '打擊延遲校正 · ' + ('左手' if self.hand == 'left' else '右手') + '（L / R 切換）', 46, WHITE, (64, 36))
         draw_text(surface, f'量你打下去到遊戲收到之間的延遲。聽節拍聲，鍵盤和板子各打滿 {CAL_HITS} 下，遊戲會自動存起來',
                   24, DIM, (68, 108))
 
@@ -808,7 +834,7 @@ class SyncSession(PlaySession):
 
     def hud(self):
         if self.auto is not None:
-            lines = [('聲音已關。看音符碰到圈圈的那一刻打', AMBER),
+            lines = [('聲音已關。用右手或鍵盤，看音符碰圈時打', AMBER),
                      *((f'{name} {self.auto.count(self.columns[source])} / {CAL_HITS}', color)
                        for source, (name, _, color) in CAL_SOURCES.items())]
         else:
@@ -927,6 +953,8 @@ class SyncScene:
         now = self.clock.now_ms()
         if self.session.auto is not None:  # otherwise nothing is hit here
             for board_hit in board_hits:
+                if board_hit.hand == 'left':
+                    continue
                 raw = board_song_ms(board_hit, self.clock.origin_ms, dict.fromkeys(Align, 0.0))
                 self.hit('board', raw[self.session.columns['board']], board_hit.kind, now)
         self.session.draw(surface, now, self.session.offset_ms)
@@ -969,6 +997,16 @@ def board_state(link: BoardLink) -> tuple[str, tuple[int, int, int]]:
 def draw_status(surface, game: Game):
     pygame.draw.rect(surface, STATUS_BG, (0, H - STATUS_H, W, STATUS_H))
     y = H - STATUS_H // 2
+    if isinstance(game.link, DualBoardLink):
+        parts = []
+        for name, link in zip(('右手', '左手'), game.link.links):
+            state = '埠錯誤' if link.error else '未連線' if not link.connected else '事件模式' if link.mode == 'EVENT_ONLY' else '切換模式中'
+            sync = '／對時就緒' if link.connected and link.sample_clock_ready else ''
+            parts.append(f'{name} {link.port}：{state}{sync}')
+        draw_text(surface, '　'.join(parts) + f'　計時：{ALIGN_NAMES[game.config.align]}', 18, WHITE, (16, H - STATUS_H + 14), 'midleft')
+        if game.link.warning:
+            draw_text(surface, game.link.warning, 16, AMBER, (16, H - 14), 'midleft')
+        return
     text, color = board_state(game.link)
     x = draw_text(surface, text, 18, color, (16, y), 'midleft').right
     draw_text(surface, f'計時：{ALIGN_NAMES[game.config.align]}', 18, WHITE, (x + 28, y), 'midleft')
@@ -978,8 +1016,23 @@ def draw_status(surface, game: Game):
 
 def step(game: Game, scene, surface):
     """One frame of any scene: board input, the scene, then the status line on top."""
-    scene = scene.frame(surface, game.link.poll())
+    game.performance.frame()
+    stage_begin = time.perf_counter()
+    hits = game.link.poll()
+    poll_ms = (time.perf_counter()-stage_begin)*1000
+    if poll_ms >= 20:
+        game.performance.write("slow_host_stage",payload={"stage":"board_poll","duration_ms":poll_ms})
+    game.performance.drain(game.link)
+    for hit in hits:
+        game.performance.write('hit_dispatch',hit.device_id,hit.generation,hit.host_ms[Align.RECEIVE],
+                               {'event_id':hit.event_id,'epoch':hit.sample_epoch,'peak_ms':hit.peak_ms,
+                                'mapped_peak_host_ms':hit.host_ms[Align.BOARD_CLOCK]})
+    stage_begin = time.perf_counter()
+    scene = scene.frame(surface, hits)
     draw_status(surface, game)
+    render_ms = (time.perf_counter()-stage_begin)*1000
+    if render_ms >= 20:
+        game.performance.write("slow_host_stage",payload={"stage":"scene_and_draw","duration_ms":render_ms})
     return scene
 
 
@@ -997,7 +1050,11 @@ def run(screen, game: Game):
             if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1 and hasattr(scene, 'on_click'):
                 scene = scene.on_click(event.pos)
         scene = step(game, scene, screen)
+        flip_begin = time.perf_counter()
         pygame.display.flip()
+        flip_ms = (time.perf_counter()-flip_begin)*1000
+        if flip_ms >= 20:
+            game.performance.write("slow_host_stage",payload={"stage":"display_flip","duration_ms":flip_ms})
         clock.tick(120)
 
 
@@ -1009,11 +1066,14 @@ def main():
     pygame.display.set_caption('太鼓 Taiko')
     pygame.key.stop_text_input()
     font_path()
-    link = BoardLink(config.port)
+    link = DualBoardLink(config.port, config.left_port)
     link.start()
+    game = Game(load_entries(CHARTS), config, link)
+    game.performance.enabled = True
     try:
-        run(screen, Game(load_entries(CHARTS), config, link))
+        run(screen, game)
     finally:
+        game.performance.close()
         link.stop()
         pygame.quit()
 

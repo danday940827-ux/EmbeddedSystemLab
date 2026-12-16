@@ -57,16 +57,18 @@ class Samples:
 
 
 class App:
-    def __init__(self, root, direction_profile_path=None):
+    def __init__(self, root, direction_profile_path=None, *, port=8002, hand="right"):
+        self.hand = hand
         self.root = root
-        root.title('SwingDetection | 六軸監看與 DON / KA 資料收集')
+        root.title('SwingDetection [left] | 六軸監看與 DON / KA 資料收集' if hand == 'left' else 'SwingDetection | 六軸監看與 DON / KA 資料收集')
         root.geometry('1150x900')
         root.minsize(900, 720)
         self.events = queue.Queue(maxsize=2000)
         self.worker = None
         self.samples = Samples()
         self.gyro_rows = deque(maxlen=2000)
-        self.recorder = Recorder(Path(__file__).resolve().parent / 'recordings')
+        recording_root = Path(__file__).resolve().parent / 'recordings'
+        self.recorder = Recorder(recording_root / 'left' if hand == 'left' else recording_root)
         self.collection_panel = None
         self.last_rx = None
         self.connected = False
@@ -103,7 +105,7 @@ class App:
         controls = ttk.Frame(outer)
         controls.pack(fill='x')
         self.host = tk.StringVar(value='0.0.0.0')
-        self.port = tk.StringVar(value='8002')
+        self.port = tk.StringVar(value=str(port))
         ttk.Label(controls, text='監聽位址').pack(side='left')
         self.host_entry = ttk.Entry(controls, textvariable=self.host, width=16)
         self.host_entry.pack(side='left', padx=(6, 12))
@@ -347,7 +349,7 @@ class App:
         self.motion_text.set('本次接收：DON 0 次 | KA 0 次 | 舊版 SWING 0 次')
         self.connected = False
         self.events = queue.Queue(maxsize=2000)
-        self.worker = Receiver(self.host.get().strip(), port, self.events, self.recorder)
+        self.worker = Receiver(self.host.get().strip(), port, self.events, self.recorder, device_id="left" if self.hand == "left" else "single", hand=self.hand)
         self.start_button.config(state='disabled')
         self.stop_button.config(state='normal')
         self.host_entry.config(state='disabled')
@@ -416,7 +418,7 @@ class App:
             elif kind == 'classifier_info':
                 self.detector_version = value
                 if value == 'TAIKO_PEAK_V1':
-                    self.detector_text.set('峰值實驗 V1：+GY=DON／+GZ=KA · 板面朝上、USB 向左 · 不使用舊方向校正')
+                    self.detector_text.set('峰值實驗 V1：+GY=DON／' + ('−GZ=KA（左手反轉試驗；需配對左手韌體）' if self.hand == 'left' else '+GZ=KA') + ' · 板面朝上、USB 向左 · 不使用舊方向校正')
                 elif value in ('TAIKO_DIRECTION_V3','TAIKO_DIRECTION_V4'):
                     self.detector_text.set('板端方向限制 ' + ('V4（±8 g）' if value.endswith('V4') else 'V3（±4 g）') + '：DON 下揮／KA 左揮 · 可沿用已存校正')
                     self.query_direction()
@@ -573,6 +575,14 @@ class App:
 
 
 if __name__ == '__main__':
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--port', type=int, default=8002)
+    parser.add_argument('--hand', choices=('left', 'right'), default='right')
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("port must be 1..65535")
     window = tk.Tk()
-    App(window)
+    profile = Path(__file__).resolve().parent / 'direction_settings_left.json' if args.hand == 'left' else None
+    App(window, direction_profile_path=profile, port=args.port, hand=args.hand)
     window.mainloop()

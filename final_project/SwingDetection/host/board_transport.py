@@ -14,12 +14,16 @@ from tcp_server import parse_message
 
 
 class Receiver(threading.Thread):
-    def __init__(self, host, port, events, recorder=None, *, device_id='single', hand='right'):
+    def __init__(self, host, port, events, recorder=None, *, device_id='single', hand='right', heartbeat_timeout_ms=5000, heartbeat_warning_ms=3000):
         if not isinstance(device_id, str) or not device_id:
             raise ValueError('device_id must be a nonempty stable identity')
         if hand not in ('left', 'right', 'unknown'):
             raise ValueError('hand must be left, right or unknown')
         super().__init__(daemon=True)
+        if heartbeat_timeout_ms <= 0:
+            raise ValueError("heartbeat timeout must be positive")
+        self.heartbeat_timeout_ms = heartbeat_timeout_ms
+        self.heartbeat_warning_ms = min(heartbeat_warning_ms, heartbeat_timeout_ms * 0.6)
         self.device_id, self.hand = device_id, hand
         self.host, self.port, self.events = host, port, events
         self.recorder = recorder
@@ -87,10 +91,23 @@ class Receiver(threading.Thread):
                     with conn:
                         conn.settimeout(0.25)
                         buffer = bytearray()
+                        last_heartbeat_ms = host_ms()
+                        heartbeat_delayed = False
                         try:
                             while not self.stop_event.is_set():
                                 if self.recorder:
                                     self.recorder.watchdog()
+                                age_ms = host_ms()-last_heartbeat_ms
+                                if not heartbeat_delayed and age_ms >= self.heartbeat_warning_ms:
+                                    heartbeat_delayed = True
+                                    self.emit("heartbeat_delayed", {"age_ms": round(age_ms)})
+                                if age_ms >= self.heartbeat_timeout_ms:
+                                    self.emit('heartbeat_timeout', {'timeout_ms': self.heartbeat_timeout_ms})
+                                    try:
+                                        conn.shutdown(socket.SHUT_RDWR)
+                                    except OSError:
+                                        pass
+                                    break
                                 self.flush_commands(conn)
                                 if not select.select([conn], [], [], 0.05)[0]:
                                     continue
@@ -113,6 +130,13 @@ class Receiver(threading.Thread):
                                     except (ValueError, UnicodeError):
                                         self.emit('invalid')
                                     else:
+                                        if kind == 'board_status':
+                                            last_heartbeat_ms = host_ms()
+                                            if heartbeat_delayed:
+                                                self.emit("heartbeat_recovered")
+                                                heartbeat_delayed = False
+                                            # Existing read-only command doubles as a board-side host lease.
+                                            self.send_command('GET_MODE')
                                         self.emit(kind, row)
                                 if len(buffer) > 256:
                                     raise ValueError('Unterminated line too long')

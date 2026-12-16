@@ -1,4 +1,9 @@
-# Final Project v1.1：空中太鼓 DON／KA
+# Final Project v1.2：空中太鼓 DON／KA
+
+**最新更新：2026-12-16 v1.2 雙手操作與手機熱點展示基準。** 左右手獨立同步、校正與連線恢復，右手沿用單手偵測、左手GZ反轉；雙手Demo40全良、忍者冒險46全良。保留開發工具及RECEIVE預設。成果與限制見 [v1.2紀錄](SwingDetection/docs/current/V1_2_RELEASE.md)，建置見 [熱點／左右手設定](SwingDetection/docs/current/HOTSPOT_TRIAL.md)。
+
+## v1.1及單手歷史基準
+
 
 **最新更新：2026-12-15 v1.1 時間同步與延遲補判。** 保留開發版及 RECEIVE 預設，新增可選 BOARD_CLOCK 取樣時鐘映射；已完成新版 Demo 40 全良與晚到事件補判，尚未消除傳輸延遲。見 [v1.1 成果、限制與展示版規劃](SwingDetection/docs/current/V1_1_RELEASE.md)。
 

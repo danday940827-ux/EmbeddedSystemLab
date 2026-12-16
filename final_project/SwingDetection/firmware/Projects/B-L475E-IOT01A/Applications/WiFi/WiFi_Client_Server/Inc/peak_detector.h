@@ -56,6 +56,10 @@ static inline GestureKind Peak_Update(PeakDetector *s,const int16_t *accel,const
   }
   s->have_sample=1;s->last_sample_ms=ms;
   PeakSample current={ms,{raw[1]-GESTURE_BIAS_Y_MDPS,raw[2]-GESTURE_BIAS_Z_MDPS}};
+#ifdef BOARD_HAND_LEFT
+  /* Mirror only the classifier evidence; raw IMU/recordings stay in board axes. */
+  current.g[1] = -current.g[1];
+#endif
   while (s->recent_count && (uint32_t)(ms-s->recent[s->recent_start].ms)>PEAK_LOOKBACK_MS+PEAK_TIMEOUT_MS) {
     s->recent_start=(s->recent_start+1)%PEAK_RECENT_CAPACITY;s->recent_count--;
   }

@@ -1,5 +1,8 @@
 # Host 程式用途
 
+v1.2已支援雙手遊戲、左右獨立校正、心跳恢復與熱點測試。現行操作見 [v1.2](../docs/current/V1_2_RELEASE.md)；下方有日期的架構整理與驗證段落是歷史紀錄，當時的「尚未雙手」不適用最新版。
+
+
 目前使用 **104 Hz / TAIKO_PEAK_V1**。所有 Python 檔維持同一層，避免破壞 GUI、遊戲、測試的匯入與本機資料路徑；舊功能共用模組不能直接刪除。
 
 ## 啟動與日常使用
@@ -93,3 +96,10 @@ Peak V1 不使用舊方向 gate；保留這些檔案不表示目前必須做方�
 
 
 v1.1 發布範圍、已完成 Demo 實測與未來展示版精簡規劃見 [v1.1 更新紀錄](../docs/current/V1_1_RELEASE.md)。目前仍保留所有開發工具；私人資料／設定不提交。
+
+
+左手 A2 獨立測試：執行 `start_gui_left.cmd`（8003），操作與建置見 [左手測試指南](../docs/current/LEFT_HAND_TRIAL.md)。
+
+雙手遊戲已加入：沿用 `start_game.cmd`，先關閉調校 GUI；見 [雙手遊戲試用](../docs/current/DUAL_HAND_GAME.md)。
+
+傳輸診斷已加入：遊戲自動寫入 `*-performance.csv`，`analyze_performance.py` 可產生摘要；見 [診斷指南](../docs/current/TRANSPORT_DIAGNOSTICS.md)。

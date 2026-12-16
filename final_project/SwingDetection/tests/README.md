@@ -13,3 +13,9 @@
 | `mocks/` | 主機端 C 測試的硬體替身 |
 
 `*.exe`、`*.o` 是本機產物，不能依其存在就宣稱原始碼已重新驗證。Python 的 `test_*.py` 留在 [host/](../host/README.md)，完整歷史資料重播還需本機錄製與對應 C 執行檔。
+
+## v1.2 驗證
+
+`test_hand_polarity.c` 分別以預設與 `-DBOARD_HAND_LEFT` 編譯，檢查DON不變、KA極性與原始資料未修改。
+在專案父目錄執行 `python SwingDetection/tests/build_wifi_io_timeout_test.py`，再 `gcc -std=c11 -Wall -Wextra -Werror tmp/test_wifi_io_timeout.c -o tmp/test_wifi_io_timeout.exe` 並執行；此工具抽取實際SPI收發函式，以mock測完成失敗與整次接收期限，不等於完整無線硬體測試。
+完整發布結果見 [v1.2發布驗證](../docs/current/V1_2_VALIDATION.md)。
