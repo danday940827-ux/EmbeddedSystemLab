@@ -400,7 +400,7 @@ class PlaySession:
     def hud(self) -> tuple[str, int, list[tuple[str, tuple[int, int, int]]]]:
         """The score text, the combo and the stats line under the progress bar."""
         judge = self.judge
-        return str(judge.score), judge.combo, [(f'{g.value} {judge.counts[g]}', GRADE_COLOR[g]) for g in Grade]
+        return f'{judge.score:,}', judge.combo, [(f'{g.value} {judge.counts[g]}', GRADE_COLOR[g]) for g in Grade]
 
     def draw(self, surface: pygame.Surface, now_ms: float, visual_offset_ms: float):
         chart = self.chart
@@ -632,7 +632,7 @@ class ResultScene:
         surface.fill(BG)
         draw_text(surface, '結算', 30, DIM, (W // 2, 70), 'center')
         draw_text(surface, self.chart.title, 44, WHITE, (W // 2, 126), 'center')
-        draw_text(surface, str(judge.score), 96, GRADE_COLOR[Grade.GOOD], (W // 2, 240), 'center')
+        draw_text(surface, f'{judge.score:,}', 96, GRADE_COLOR[Grade.GOOD], (W // 2, 240), 'center')
         for row, grade in enumerate(Grade):
             y = 340 + row * 56
             draw_text(surface, grade.value, 40, GRADE_COLOR[grade], (W // 2 - 40, y), 'midright')

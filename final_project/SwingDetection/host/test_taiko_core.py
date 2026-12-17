@@ -112,7 +112,7 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(judge.hit(key(1000)), (0, Grade.GOOD, 0))
         self.assertIsNone(judge.hit(key(1010)))
         self.assertEqual(judge.expire(5000), [])
-        self.assertEqual((judge.grades, judge.score, judge.counts[Grade.GOOD]), ([Grade.GOOD], 300, 1))
+        self.assertEqual((judge.grades, judge.score, judge.counts[Grade.GOOD]), ([Grade.GOOD], 1_000_000, 1))
 
         judge = Judge(chart_of((1000, Kind.DON), (1200, Kind.DON)))
         self.assertEqual(judge.hit(key(1100)), (0, Grade.GOOD, 100))
@@ -130,10 +130,35 @@ class JudgeTests(unittest.TestCase):
         self.assertFalse(judge.finished(6000))
         self.assertEqual(judge.expire(6251), [5])
         self.assertEqual((judge.combo, judge.max_combo), (0, 3))
-        self.assertEqual(judge.score, 300 + 150 + 300 + 0 + 300 + 0)
+        self.assertEqual(judge.score, 575_000)  # 3.5 of 6 notes' worth of 900,000, and a combo of 3 of 6
         self.assertEqual(judge.counts, {Grade.GOOD: 3, Grade.OK: 1, Grade.BAD: 2})
         self.assertTrue(judge.finished(judge.chart.end_ms))
 
+    def test_a_perfect_play_scores_1000000_for_any_number_of_notes(self):
+        for count in (1, 7, 40, 46, 105):
+            judge = Judge(chart_of(*((1000 * i, Kind.DON) for i in range(count))))
+            scores = [judge.score]
+            for note in judge.chart.notes:
+                judge.hit(key(note.t_ms))
+                scores.append(judge.score)
+            self.assertEqual((scores[0], scores[-1]), (0, 1_000_000))
+            self.assertEqual(scores, sorted(scores))
+
+    def test_all_ok_keeps_the_combo_points_and_half_the_judge_points(self):
+        judge = Judge(chart_of(*((1000 * i, Kind.DON) for i in range(10))))
+        for note in judge.chart.notes:
+            judge.hit(key(note.t_ms + 150))
+        self.assertEqual(judge.score, 550_000)
+
+    def test_a_miss_judged_late_still_splits_the_combo_where_it_is(self):
+        judge = Judge(chart_of(*((1000 * i, Kind.DON) for i in range(1, 11))))
+        for t in (1000, 2000, 3000, 4000, 6000, 7000):  # 5000 is missed and waits for a late board event
+            judge.hit(key(t))
+        self.assertEqual(judge.expire(7300, grace_ms=2000), [4])
+        for t in (8000, 9000, 10000):
+            judge.hit(key(t))
+        self.assertEqual(judge.max_combo, 5)
+        self.assertEqual(judge.score, 860_000)
 
     def test_grace_keeps_notes_open_for_late_board_events(self):
         judge = Judge(chart_of((1000, Kind.DON), (2000, Kind.KA)))

@@ -44,9 +44,11 @@ class Hit:
     source: str
 
 
-GRADES = ((Grade.GOOD, 100, 300), (Grade.OK, 200, 150), (Grade.BAD, 250, 0))
+GRADES = ((Grade.GOOD, 100, 100), (Grade.OK, 200, 50), (Grade.BAD, 250, 0))  # grade, window ms, % of a note's points
 WINDOW_MS = GRADES[-1][1]
-SCORE = {grade: points for grade, _, points in GRADES}
+WEIGHT = {grade: percent for grade, _, percent in GRADES}
+JUDGE_POINTS = 900_000  # shared equally by the notes
+COMBO_POINTS = 100_000  # for the longest combo, as a share of the notes
 
 HEADERS = {'TITLE': str, 'BPM': float, 'OFFSET': float, 'WAVE': str}
 NOTE_KINDS = {'1': Kind.DON, '2': Kind.KA}
@@ -126,10 +128,26 @@ class Judge:
         self.chart = chart
         self.grades: list[Grade | None] = [None] * len(chart.notes)
         self.combo = 0
-        self.max_combo = 0
-        self.score = 0
         self.counts = {grade: 0 for grade in Grade}
         self._open = 0  # every note before this index is judged
+
+    @property
+    def max_combo(self) -> int:
+        """The longest run of GOOD and OK in note order. A missed note is judged late, after hits on the notes behind it,
+        so counting in the order of judging would join the runs on both sides of it."""
+        longest = run = 0
+        for grade in self.grades:
+            run = run + 1 if grade in (Grade.GOOD, Grade.OK) else 0
+            longest = max(longest, run)
+        return longest
+
+    @property
+    def score(self) -> int:
+        """0 to 1,000,000, whatever the number of notes. All GOOD is exactly 1,000,000."""
+        if not self.grades:
+            return 0
+        percents = sum(WEIGHT[grade] * count for grade, count in self.counts.items())
+        return (JUDGE_POINTS * percents + COMBO_POINTS * 100 * self.max_combo) // (100 * len(self.grades))
 
     def hit(self, hit: Hit) -> tuple[int, Grade, float] | None:
         notes = self.chart.notes
@@ -161,9 +179,7 @@ class Judge:
     def _record(self, index: int, grade: Grade):
         self.grades[index] = grade
         self.counts[grade] += 1
-        self.score += SCORE[grade]
         self.combo = 0 if grade is Grade.BAD else self.combo + 1
-        self.max_combo = max(self.max_combo, self.combo)
 
 
 def nearest_dt(notes: tuple[Note, ...], kind: Kind, t_ms: float) -> float | None:
