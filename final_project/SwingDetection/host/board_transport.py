@@ -4,6 +4,7 @@ Command validation, queue sizes, receive polling, wire parsing, reconnect behavi
 and recording order match v1.0. Each queued BoardEvent is stamped before recorder
 work or queue waiting. Multi-client routing is intentionally a later step.
 """
+import os
 import queue
 import select
 import socket
@@ -74,7 +75,10 @@ class Receiver(threading.Thread):
     def run(self):
         try:
             with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as server:
-                # Keep Windows' exclusive binding behavior; no SO_REUSEADDR.
+                # macOS and Linux hold a closed connection's port for a while, so reopening the game right away would
+                # fail. Windows does not, and there SO_REUSEADDR would let two programs share the port.
+                if os.name != 'nt':
+                    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
                 server.bind((self.host, self.port))
                 server.listen(1)
                 server.settimeout(0.25)
