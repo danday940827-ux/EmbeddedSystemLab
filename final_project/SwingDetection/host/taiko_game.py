@@ -387,9 +387,8 @@ class PlaySession:
         self.flash[hit.kind] = now_ms
         judged = self.judge.hit(hit)
         if judged is not None:
-            index, grade, _ = judged
-            self.vanished.add(index)
-            self.burst = self.popup = (now_ms, grade)
+            self.burst = self.popup = (now_ms, judged[1])
+        self.vanished = set(self.judge.hit_notes)
         return judged
 
     def update(self, now_ms: float, grace_ms: float = 0):

@@ -3,6 +3,8 @@
 Pure logic. Song times are ms with 0 = audio start; host times are ms on the PC's perf_counter clock;
 board times are ms on the board's own clock.
 """
+import bisect
+import math
 import statistics
 from collections import deque
 from collections.abc import Mapping
@@ -127,9 +129,25 @@ class Judge:
     def __init__(self, chart: Chart):
         self.chart = chart
         self.grades: list[Grade | None] = [None] * len(chart.notes)
-        self.combo = 0
-        self.counts = {grade: 0 for grade in Grade}
+        self.hit_notes: set[int] = set()  # judged by a swing, not by running out of time
+        self._hits: list[Hit] = []  # every swing so far, in the order they were swung
+        self._missed: set[int] = set()  # ran out of time; no later swing takes them
         self._open = 0  # every note before this index is judged
+        self._horizon_ms = -math.inf  # notes before this song time have run out of time
+
+    @property
+    def counts(self) -> dict[Grade, int]:
+        return {grade: self.grades.count(grade) for grade in Grade}
+
+    @property
+    def combo(self) -> int:
+        """The run of GOOD and OK up to the last judged note. Notes still waiting for a late swing do not end it."""
+        run = 0
+        for grade in reversed(self.grades):
+            if grade is Grade.BAD:
+                break
+            run += grade is not None
+        return run
 
     @property
     def max_combo(self) -> int:
@@ -150,14 +168,36 @@ class Judge:
         return (JUDGE_POINTS * percents + COMBO_POINTS * 100 * self.max_combo) // (100 * len(self.grades))
 
     def hit(self, hit: Hit) -> tuple[int, Grade, float] | None:
+        """Judge a swing. Two boards' events can arrive in the wrong order: when this one was swung before others that
+        are already judged, all of them are judged again in the order they were swung."""
+        if not self._hits or hit.t_ms >= self._hits[-1].t_ms:
+            self._hits.append(hit)
+            return self._match(hit, self._open)
+        if hit.t_ms < self._horizon_ms:
+            return None
+        bisect.insort(self._hits, hit, key=lambda other: other.t_ms)
+        self.grades = [Grade.BAD if i in self._missed else None for i in range(len(self.grades))]
+        self.hit_notes.clear()
+        judged = None
+        for other in self._hits:
+            result = self._match(other, 0)
+            if other is hit:
+                judged = result
+        for i in range(self._open):
+            if self.grades[i] is None:
+                self._miss(i)
+        return judged
+
+    def _match(self, hit: Hit, start: int) -> tuple[int, Grade, float] | None:
         notes = self.chart.notes
-        for i in range(self._open, len(notes)):
+        for i in range(start, len(notes)):
             dt = hit.t_ms - notes[i].t_ms
             if dt < -WINDOW_MS:
                 break
             if self.grades[i] is None and notes[i].kind is hit.kind and dt <= WINDOW_MS:
                 grade = next(grade for grade, window, _ in GRADES if abs(dt) <= window)
-                self._record(i, grade)
+                self.grades[i] = grade
+                self.hit_notes.add(i)
                 return i, grade, dt
         return None
 
@@ -166,9 +206,10 @@ class Judge:
         grace_ms keeps a note open while a late board event for it can still arrive."""
         missed = []
         notes = self.chart.notes
+        self._horizon_ms = max(self._horizon_ms, now_ms - WINDOW_MS - grace_ms)
         while self._open < len(notes) and now_ms > notes[self._open].t_ms + WINDOW_MS + grace_ms:
             if self.grades[self._open] is None:
-                self._record(self._open, Grade.BAD)
+                self._miss(self._open)
                 missed.append(self._open)
             self._open += 1
         return missed
@@ -176,10 +217,9 @@ class Judge:
     def finished(self, now_ms: float) -> bool:
         return now_ms >= self.chart.end_ms and None not in self.grades
 
-    def _record(self, index: int, grade: Grade):
-        self.grades[index] = grade
-        self.counts[grade] += 1
-        self.combo = 0 if grade is Grade.BAD else self.combo + 1
+    def _miss(self, index: int):
+        self.grades[index] = Grade.BAD
+        self._missed.add(index)
 
 
 def nearest_dt(notes: tuple[Note, ...], kind: Kind, t_ms: float) -> float | None:

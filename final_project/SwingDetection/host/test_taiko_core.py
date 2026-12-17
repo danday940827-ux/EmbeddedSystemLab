@@ -160,6 +160,48 @@ class JudgeTests(unittest.TestCase):
         self.assertEqual(judge.max_combo, 5)
         self.assertEqual(judge.score, 860_000)
 
+    def test_a_late_swing_is_judged_where_it_was_swung(self):
+        notes = [(1000 + 250 * i, Kind.DON) for i in range(8)]
+        judge = Judge(chart_of(*notes))
+        for t, _ in notes[1:]:  # the other board's events arrive first
+            judge.hit(key(t))
+        self.assertEqual(judge.hit(key(1000)), (0, Grade.GOOD, 0))
+        self.assertEqual(judge.grades, [Grade.GOOD] * 8)
+        self.assertEqual((judge.score, judge.combo, judge.max_combo), (1_000_000, 8, 8))
+
+    def test_the_order_of_arrival_does_not_change_the_result(self):
+        rng = random.Random(1)
+        chart = chart_of(*((1000 + 250 * i, rng.choice((Kind.DON, Kind.KA))) for i in range(30)))
+        for _ in range(50):
+            swings = [key(note.t_ms + rng.gauss(0, 70), rng.choice((note.kind, note.kind, note.kind, Kind.DON)))
+                      for note in chart.notes if rng.random() > 0.1]
+            in_order, shuffled = Judge(chart), Judge(chart)
+            for swing in sorted(swings, key=lambda swing: swing.t_ms):
+                in_order.hit(swing)
+            for swing in rng.sample(swings, len(swings)):
+                shuffled.hit(swing)
+            self.assertEqual(shuffled.grades, in_order.grades)
+            self.assertEqual(shuffled.hit_notes, in_order.hit_notes)
+
+    def test_a_swing_later_than_the_grace_does_not_reopen_the_past(self):
+        judge = Judge(chart_of((1000, Kind.DON), (1250, Kind.DON), (4000, Kind.DON)))
+        judge.hit(key(1250))  # taken for the first note, whose own swing is still on its way
+        self.assertEqual(judge.expire(3501, grace_ms=2000), [1])
+        before = list(judge.grades)
+        self.assertIsNone(judge.hit(key(1000)))
+        self.assertEqual(judge.grades, before)
+        self.assertEqual(judge.hit(key(4000)), (2, Grade.GOOD, 0))
+        self.assertTrue(judge.finished(judge.chart.end_ms))
+
+    def test_rejudging_leaves_no_expired_note_undecided(self):
+        judge = Judge(chart_of((1000, Kind.DON), (1400, Kind.DON), (9000, Kind.DON)))
+        judge.hit(key(1200))
+        judge.hit(key(1300))
+        self.assertEqual(judge.expire(3300, grace_ms=2000), [])
+        judge.hit(key(1100))
+        judge.expire(9300)
+        self.assertNotIn(None, judge.grades)
+
     def test_grace_keeps_notes_open_for_late_board_events(self):
         judge = Judge(chart_of((1000, Kind.DON), (2000, Kind.KA)))
         self.assertEqual(judge.expire(1650, grace_ms=400), [])
