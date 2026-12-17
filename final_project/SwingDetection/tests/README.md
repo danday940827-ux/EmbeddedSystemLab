@@ -1,5 +1,7 @@
 # C 測試用途
 
+展示／開發版輸出政策、實際 main.c 佇列／命令／心跳及核心回歸：執行 `python SwingDetection/tests/verify_demo_profile.py`（需 gcc）。測試於暫存目錄編譯，不需板子或私人資料。範圍與限制見 [展示版指南](../docs/current/DEMO_FIRMWARE.md)。
+
 此目錄保留測試原始碼與 `mocks/`；不搬動，避免破壞相對 include 與重播工具路徑。
 
 | 檔案 | 分類 |

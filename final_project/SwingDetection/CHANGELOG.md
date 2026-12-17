@@ -1,5 +1,12 @@
 # 更新紀錄
 
+## 2026-12-17：展示韌體 1.2-demo.1 與筆電交接
+
+- 新增 Demo_Left／Demo_Right，原 Debug／Release／Debug_Left／Debug_Right 組態保留；共用偵測與保護，固定 EVENT_ONLY，省去原始資料與詳細診斷佇列及逐擊串口輸出。
+- 保留 EVENT_SYNC、心跳、時鐘同步、命令 ACK、重送與低頻故障計數；啟動與 TCP BUILD 明確標示 DEV／DEMO、手別及版本。共用 parser／文字接收器支援 BUILD，遊戲核心與畫面不改。
+- 四個左右手開發／展示組態 ARM 建置成功，Python157項及C模擬／核心回歸通過；展示版BSS比對應開發版少30348 bytes。維持-O0，未宣稱實際延遲改善幅度。
+- 已依手別燒錄並完成Flash驗證、標籤、真實DON／KA與兩手時間同步檢查；尚未完成展示筆電、完整歌曲與現場長測。詳見 [展示韌體](docs/current/DEMO_FIRMWARE.md) 與 [筆電設定啟動](docs/current/LAPTOP_HANDOFF.md)。
+
 ## 2026-12-16：v1.2 雙手操作與手機熱點展示基準
 
 - 左右手分開建置、同時接收；右手保留單手偵測基準，左手GZ反轉；原始IMU不變。

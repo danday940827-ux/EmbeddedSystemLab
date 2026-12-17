@@ -39,3 +39,8 @@ host/direction_settings_left.json*
 .build-workspace-left/
 
 **/board_profile_right_local.h
+
+# Demo firmware build outputs
+**/Demo_Left/
+**/Demo_Right/
+.build-workspace-demo/

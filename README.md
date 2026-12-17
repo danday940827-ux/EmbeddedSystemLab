@@ -18,4 +18,6 @@ homeworks
 
 ## Final Project
 
+展示版更新（2026-12-17）：已提供 Demo_Left／Demo_Right 韌體建置與新版標籤接收器，原開發版和遊戲核心保留；展示筆電請依 [設定與啟動指南](final_project/SwingDetection/docs/current/LAPTOP_HANDOFF.md) 更新 repo、確認 IP／防火牆與校正。
+
 - [SwingDetection — 空中 DON／KA 手勢辨識](final_project/README.md)：**v1.2雙手操作與手機熱點展示基準**，右手沿用單手偵測、左手GZ反轉，各自同步與校正，加入心跳恢復與診斷。雙手Demo40全良、忍者冒險46全良；詳見 [v1.2成果與限制](final_project/SwingDetection/docs/current/V1_2_RELEASE.md)、[發布驗證](final_project/SwingDetection/docs/current/V1_2_VALIDATION.md)。保留[v1.1](final_project/SwingDetection/docs/current/V1_1_RELEASE.md)與[v1.0](final_project/SwingDetection/docs/current/V1_0_RELEASE.md)。

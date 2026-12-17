@@ -103,6 +103,14 @@ def parse_message(line):
         result = dict(zip(keys, values))
         result['duplicate_peak'] = values[15] if len(values) == 16 else 0
         return 'candidate_trace', result
+    if line.startswith(b'BUILD,'):
+        fields = line.decode('ascii').strip().split(',')
+        if (len(fields) != 5 or fields[1] != '1' or fields[2] not in ('DEV', 'DEMO')
+                or fields[3] not in ('LEFT', 'RIGHT') or not fields[4]
+                or len(fields[4]) > 32
+                or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_' for c in fields[4])):
+            raise ValueError('Invalid firmware build identity')
+        return 'build_info', tuple(fields[2:])
     if line.startswith(b'CLASSIFIER,'):
         if line.strip() not in (b'CLASSIFIER,TAIKO_GYRO_V1', b'CLASSIFIER,TAIKO_OR_V2', b'CLASSIFIER,TAIKO_DIRECTION_V3', b'CLASSIFIER,TAIKO_DIRECTION_V4', b'CLASSIFIER,TAIKO_PEAK_V1'):
             raise ValueError('Unknown gesture classifier')
@@ -189,7 +197,7 @@ def receive(conn):
                 ident, peak = value
                 print(f'{kind.upper()}: event={ident} board_time={peak} ms', flush=True)
                 continue
-            if kind in ('recovery_stage', 'event_timing', 'net_diag', 'sample_clock', 'mode_ack', 'command_error', 'board_status', 'sensor_info', 'imu', 'classifier_info', 'gesture_counts', 'direction_status', 'direction_ack', 'diagnostics', 'trace_config', 'candidate_trace'):
+            if kind in ('build_info', 'recovery_stage', 'event_timing', 'net_diag', 'sample_clock', 'mode_ack', 'command_error', 'board_status', 'sensor_info', 'imu', 'classifier_info', 'gesture_counts', 'direction_status', 'direction_ack', 'diagnostics', 'trace_config', 'candidate_trace'):
                 print(f'{kind.upper()}: {value}', flush=True)
                 continue
             seq, ms, x, y, z = value

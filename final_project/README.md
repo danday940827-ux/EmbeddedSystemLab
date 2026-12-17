@@ -1,5 +1,7 @@
 # Final Project v1.2：空中太鼓 DON／KA
 
+**2026-12-17 展示韌體 1.2-demo.1：** 新增 Demo_Left／Demo_Right、保留原開發版，共用接收器支援 DEV／DEMO 標籤；遊戲核心不變。兩板已完成燒錄、事件與同步檢查。展示筆電先看 [更新、網路設定與啟動步驟](SwingDetection/docs/current/LAPTOP_HANDOFF.md)，版別與驗證見 [展示韌體指南](SwingDetection/docs/current/DEMO_FIRMWARE.md)。尚未完成現場長測。
+
 **最新更新：2026-12-16 v1.2 雙手操作與手機熱點展示基準。** 左右手獨立同步、校正與連線恢復，右手沿用單手偵測、左手GZ反轉；雙手Demo40全良、忍者冒險46全良。保留開發工具及RECEIVE預設。成果與限制見 [v1.2紀錄](SwingDetection/docs/current/V1_2_RELEASE.md)，建置見 [熱點／左右手設定](SwingDetection/docs/current/HOTSPOT_TRIAL.md)。
 
 ## v1.1及單手歷史基準

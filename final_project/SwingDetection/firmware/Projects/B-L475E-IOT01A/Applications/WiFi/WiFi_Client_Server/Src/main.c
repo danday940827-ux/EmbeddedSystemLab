@@ -19,6 +19,7 @@
 #include "main.h"
 #include "swing_stream.h"
 #include "mode_control.h"
+#include "build_profile.h"
 #include "es_wifi_io.h"
 #include "stm32l475e_iot01_accelero.h"
 
@@ -45,6 +46,12 @@ uint8_t RemoteIP[] = BOARD_REMOTE_IP;
 #define TERMOUT(...)  printf(__VA_ARGS__)
 #else
 #define TERMOUT(...)
+#endif
+
+#if SWING_DEMO_BUILD
+#define DETAILOUT(...) ((void)0)
+#else
+#define DETAILOUT(...) TERMOUT(__VA_ARGS__)
 #endif
 
 /* Private variables ---------------------------------------------------------*/
@@ -93,26 +100,40 @@ static int SendLine(const char *line, uint16_t length)
  * No sensor bus or Wi-Fi calls in interrupt context. */
 typedef struct { uint32_t seq, ms; int16_t xyz[3]; int32_t gyro[3]; GestureDecision trace; } Sample;
 typedef struct { uint32_t id, ms; GestureKind kind; uint32_t epoch,queued_tick,attempts,decision_lag; } Event;
+#if !SWING_DEMO_BUILD
 static Sample samples[256];
+#endif
 static Event events[64];
 static unsigned sr, sw, sn, er, ew, en;
 static uint32_t data_dropped, events_dropped;
 static uint32_t accel_clip_samples,gyro_clip_samples,clip_cancelled,last_clip_ms;
 static uint8_t last_clip_reason;
 static uint32_t gesture_total, sample_gaps, don_total, ka_total, unknown_total;
+#if SWING_DEMO_BUILD
+static StreamMode stream_mode = MODE_EVENT_ONLY;
+#else
 static StreamMode stream_mode = MODE_DEBUG;
+#endif
 static CommandBuffer command_buffer;
 static uint32_t last_command_poll, last_heartbeat, last_host_command;
-static uint32_t last_diagnostic, recovery_attempt, recovery_dropped;
+static uint32_t last_diagnostic, recovery_attempt;
+#if !SWING_DEMO_BUILD
+static uint32_t recovery_dropped;
 typedef struct { uint32_t attempt,stage,start,duration,ok; } RecoveryStage;
 static RecoveryStage recovery_records[32];
 static unsigned recovery_read,recovery_count;
+#endif
 static void RecordRecovery(uint32_t stage,uint32_t start,int ok) {
+#if SWING_DEMO_BUILD
+  if (!ok) TERMOUT("RECOVERY FAILED stage=%lu duration=%lu\r\n",
+    (unsigned long)stage,(unsigned long)(uint32_t)(HAL_GetTick()-start));
+#else
   RecoveryStage record={recovery_attempt,stage,start,(uint32_t)(HAL_GetTick()-start),(uint32_t)(ok!=0)};
   if (recovery_count==32) { recovery_read=(recovery_read+1)%32; recovery_count--; recovery_dropped++; }
   recovery_records[(recovery_read+recovery_count)%32]=record; recovery_count++;
-  TERMOUT("RECOVERY attempt=%lu stage=%lu duration=%lu ok=%lu\r\n",
+  DETAILOUT("RECOVERY attempt=%lu stage=%lu duration=%lu ok=%lu\r\n",
     (unsigned long)record.attempt,(unsigned long)stage,(unsigned long)record.duration,(unsigned long)record.ok);
+#endif
 }
 static void SamplingDelay(uint32_t delay);
 static void RecoveryDelay(void) {
@@ -122,32 +143,37 @@ static void RecoveryDelay(void) {
 }
 
 static void QueueSample(uint32_t seq,uint32_t ms,const int16_t *xyz,const int32_t *gyro,const GestureDecision *decision,uint32_t id) {
+#if SWING_DEMO_BUILD
+  (void)seq; (void)xyz; (void)gyro;
+#endif
   gesture_total=id;
   if (decision->cancel_reason) {
     if (decision->cancel_reason&1U) accel_clip_samples++;
     if (decision->cancel_reason&2U) gyro_clip_samples++;
     if (decision->candidate_cancelled) clip_cancelled++;
     last_clip_ms=ms; last_clip_reason=decision->cancel_reason;
-    TERMOUT("CLIP time=%lu reason=%u candidate_cancelled=%u\r\n",(unsigned long)ms,
+    DETAILOUT("CLIP time=%lu reason=%u candidate_cancelled=%u\r\n",(unsigned long)ms,
       (unsigned)last_clip_reason,(unsigned)decision->candidate_cancelled);
   }
+  #if !SWING_DEMO_BUILD
   if (stream_mode==MODE_DEBUG) {
   if (sn==256) { sr=(sr+1)%256; sn--; data_dropped++; }
   samples[sw]=(Sample){seq,ms,{xyz[0],xyz[1],xyz[2]},{gyro[0],gyro[1],gyro[2]},*decision};
   sw=(sw+1)%256; sn++;
   }
+  #endif
   GestureKind kind=decision->kind;
   if (kind!=GESTURE_NONE)
-    TERMOUT("CANDIDATE src=%u gyro=%s accel=%s result=%s onset=%lu decision=%lu\r\n",
+    DETAILOUT("CANDIDATE src=%u gyro=%s accel=%s result=%s onset=%lu decision=%lu\r\n",
       (unsigned)decision->trigger_mask,Gesture_Name(decision->gyro_kind),Gesture_Name(decision->accel_kind),
       Gesture_Name(kind),(unsigned long)decision->onset_ms,(unsigned long)decision->decision_ms);
   if (kind!=GESTURE_NONE)
-    TERMOUT("DIRECTION early_y=%d early_z=%d accepted=%u\r\n",
+    DETAILOUT("DIRECTION early_y=%d early_z=%d accepted=%u\r\n",
       (int)decision->direction_sign[1],(int)decision->direction_sign[2],(unsigned)decision->direction_ok);
   if (kind==GESTURE_UNKNOWN) unknown_total++;
   if (kind==GESTURE_DON || kind==GESTURE_KA) {
     if (kind==GESTURE_DON) don_total++; else ka_total++;
-    TERMOUT("GESTURE %s: id=%lu peak=%lu decision=%lu latency=%lu ms\r\n",
+    DETAILOUT("GESTURE %s: id=%lu peak=%lu decision=%lu latency=%lu ms\r\n",
       Gesture_Name(kind),(unsigned long)id,(unsigned long)decision->peak_ms,
       (unsigned long)decision->decision_ms,
       (unsigned long)(uint32_t)(decision->decision_ms-decision->onset_ms));
@@ -164,7 +190,7 @@ static void ServiceSamples(void) {
   uint32_t now=HAL_GetTick();
   if ((uint32_t)(now-last_report)>=5000U) {
     last_report=now;
-    TERMOUT("QUEUES: data=%u events=%u data_drop=%lu event_drop=%lu\r\n",
+    DETAILOUT("QUEUES: data=%u events=%u data_drop=%lu event_drop=%lu\r\n",
       sn,en,(unsigned long)data_dropped,(unsigned long)events_dropped);
   }
   if (result<0) sample_gaps++;
@@ -176,20 +202,30 @@ static void SamplingDelay(uint32_t delay) {
   while ((uint32_t)(HAL_GetTick()-start)<delay) { ServiceSamples(); HAL_Delay(5); }
 }
 static int FlushQueues(void) {
+#if SWING_DEMO_BUILD
+  char batch[128];
+#else
   char batch[1100]; unsigned n=0, take=0;
+#endif
   /* Send events first. Pop only after complete send, enabling reconnect retry. */
   while (en) {
     events[er].attempts++;
     Event e=events[er];
+    #if !SWING_DEMO_BUILD
     uint32_t send_tick=HAL_GetTick();
     int len=snprintf(batch,sizeof(batch),
       "EVENT_TIMING,1,%lu,%lu,%lu,%lu,%lu,%u,%lu,%lu\nEVENT_SYNC,1,%lu,%lu,%lu,%s\n",
       (unsigned long)e.epoch,(unsigned long)e.id,(unsigned long)e.queued_tick,
       (unsigned long)send_tick,(unsigned long)(uint32_t)(send_tick-e.queued_tick),en,(unsigned long)e.attempts,(unsigned long)e.decision_lag,
       (unsigned long)e.epoch,(unsigned long)e.id,(unsigned long)e.ms,Gesture_Name(e.kind));
-    if (!SendLine(batch,(uint16_t)len)) return 0;
+    #else
+    int len=snprintf(batch,sizeof(batch),"EVENT_SYNC,1,%lu,%lu,%lu,%s\n",
+      (unsigned long)e.epoch,(unsigned long)e.id,(unsigned long)e.ms,Gesture_Name(e.kind));
+    #endif
+    if (len<=0 || len>=(int)sizeof(batch) || !SendLine(batch,(uint16_t)len)) return 0;
     er=(er+1)%64; en--; ServiceSamples();
   }
+  #if !SWING_DEMO_BUILD
   while (take<sn && take<16) {
     Sample *s=&samples[(sr+take)%256];
     GestureDecision *d=&s->trace;
@@ -222,6 +258,7 @@ static int FlushQueues(void) {
   }
   if (n && !SendLine(batch,(uint16_t)n)) return 0;
   sr=(sr+take)%256; sn-=take;
+  #endif
   return 1;
 }
 
@@ -247,6 +284,11 @@ static int HandleCommand(const char *line) {
   int result=line ? Mode_Parse(line,&id,&requested) : 0;
   if (result) last_host_command=HAL_GetTick();
   char reply[96];
+#if SWING_DEMO_BUILD
+  /* Valid DEBUG requests receive an ACK of the actual, fixed event-only mode.
+   * Do not touch detector state or expose a raw-data path in demo firmware. */
+  requested=MODE_EVENT_ONLY;
+#endif
   if (result==2 && requested!=stream_mode) {
     stream_mode=requested;
     sr=sw=sn=0; /* Never replay DATA from before a mode boundary. */
@@ -276,7 +318,11 @@ static int PollCommands(void) {
 static int SendHeartbeat(void) {
   uint32_t now=HAL_GetTick();
   if ((uint32_t)(now-last_heartbeat)<1000U) return 1;
+#if SWING_DEMO_BUILD
+  char line[320];
+#else
   char line[640];
+#endif
   int n=snprintf(line,sizeof(line),"STATUS,%lu,%s,%lu,%lu,%lu,%lu\n",
     (unsigned long)now,Mode_Name(stream_mode),(unsigned long)gesture_total,
     (unsigned long)data_dropped,(unsigned long)events_dropped,(unsigned long)sample_gaps);
@@ -288,6 +334,23 @@ static int SendHeartbeat(void) {
     if (extra<=0 || extra>=(int)(sizeof(line)-(unsigned)n)) return 0;
     n+=extra;
   }
+#if SWING_DEMO_BUILD
+  /* One send per heartbeat; append only low-rate health counters. */
+  int report_health=(uint32_t)(now-last_diagnostic)>=5000U;
+  if (report_health) {
+    int extra=snprintf(line+n,sizeof(line)-(unsigned)n,
+      "COUNTS,%lu,%lu,%lu,%lu\nDIAG,%lu,%lu,%lu,%lu,%lu,%u\n",
+      (unsigned long)now,(unsigned long)don_total,(unsigned long)ka_total,(unsigned long)unknown_total,
+      (unsigned long)now,(unsigned long)accel_clip_samples,(unsigned long)gyro_clip_samples,
+      (unsigned long)clip_cancelled,(unsigned long)last_clip_ms,(unsigned)last_clip_reason);
+    if (extra<=0 || extra>=(int)(sizeof(line)-(unsigned)n)) return 0;
+    n+=extra;
+  }
+  if (!SendLine(line,(uint16_t)n)) return 0;
+  last_heartbeat=now;
+  if (report_health) last_diagnostic=now;
+  return 1;
+#else
   unsigned report_count=0;
   while (report_count<recovery_count && report_count<4) {
     RecoveryStage *r=&recovery_records[(recovery_read+report_count)%32];
@@ -322,6 +385,7 @@ static int SendHeartbeat(void) {
   if (n<=0 || n>=(int)sizeof(line) || !SendLine(line,(uint16_t)n)) return 0;
   last_diagnostic=now;
   return 1;
+#endif
 }
 
 extern  SPI_HandleTypeDef hspi;
@@ -358,6 +422,8 @@ int main(void)
 
   BSP_COM_Init(COM1, &hDiscoUart);
 #endif /* TERMINAL_USE */
+
+  TERMOUT("FIRMWARE " SWING_BUILD_LABEL " " SWING_HAND_LABEL " " SWING_FIRMWARE_VERSION "\r\n");
 
   /* BSP configures LSM6DSL at 52 Hz, +/-2 g, BDU and auto-increment. */
   if (BSP_ACCELERO_Init() != ACCELERO_OK)
@@ -399,7 +465,8 @@ int main(void)
 #ifdef BOARD_HAND_LEFT
   TERMOUT("LEFT PEAK PROFILE: +GY=DON -GZ=KA; raw IMU unchanged\r\n");
 #else
-  TERMOUT("GESTURE READY: PEAK_V1 IMU6 104Hz start=90dps drop=40dps ratio=1.5 lockout=80ms; fixed +GY=DON +GZ=KA\r\n");
+  TERMOUT("GESTURE READY: PEAK_V1 IMU6 104Hz start=90dps drop=40dps ratio=%u/%u lockout=80ms; fixed +GY=DON +GZ=KA\r\n",
+    (unsigned)SWING_PEAK_RATIO_NUM,(unsigned)SWING_PEAK_RATIO_DEN);
 #endif
 #elif GESTURE_RECOVERY_ENABLED
   TERMOUT("GESTURE READY: DON/KA, IMU6 104Hz +/-8g +/-1000dps; trigger=500mg OR 90dps window=200ms cooldown=250ms quiet=4samples\r\n");
@@ -450,13 +517,13 @@ int main(void)
       last_host_command=HAL_GetTick();
       BSP_LED_Off(LED2);
 #if SWING_USE_PEAK_V1
-      char info[160];
+      char info[224];
       snprintf(info,sizeof(info),
-        "INFO,IMU6_V1,104,8,1000\nCLASSIFIER,TAIKO_PEAK_V1\n"
+        SWING_BUILD_RECORD "INFO,IMU6_V1,104,8,1000\nCLASSIFIER,TAIKO_PEAK_V1\n"
         "PEAK_CONFIG,1,104,90000,40000,400,%u,%u,80,55\n",
         (unsigned)SWING_PEAK_RATIO_NUM,(unsigned)SWING_PEAK_RATIO_DEN);
 #else
-      const char info[]="INFO,IMU6_V1,104,8,1000\nCLASSIFIER,TAIKO_DIRECTION_V4\nTRACE_CONFIG,1,104,200,0,1,"
+      const char info[]=SWING_BUILD_RECORD "INFO,IMU6_V1,104,8,1000\nCLASSIFIER,TAIKO_DIRECTION_V4\nTRACE_CONFIG,1,104,200,0,1,"
 #if GESTURE_DIRECTION_POST_ONSET_ONLY
         "1\n";
 #else

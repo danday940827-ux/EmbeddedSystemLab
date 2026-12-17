@@ -3,6 +3,7 @@
 適用 **104 Hz / TAIKO_PEAK_V1**。安裝、匯入、Wi-Fi、參數與限制以 [專案 README](../../README.md) 為準。
 
 - [v1.2 雙手與熱點展示基準](V1_2_RELEASE.md)：兩首全良、穩定度限制及發布驗證。
+- [Demo_Left／Demo_Right 展示韌體候選](DEMO_FIRMWARE.md)：固定事件模式、精簡輸出、版本標籤及驗證；已完成燒錄、事件接收與同步檢查。
 - [雙手遊戲](DUAL_HAND_GAME.md) · [手機熱點與建置](HOTSPOT_TRIAL.md) · [左手測試](LEFT_HAND_TRIAL.md) · [傳輸診斷](TRANSPORT_DIAGNOSTICS.md)。
 - [v1.1 時間同步與延遲補判](V1_1_RELEASE.md)：新版 Demo 全良、晚到事件證據、已知限制及展示版規劃。
 - [v1.0 第一階段完成紀錄](V1_0_RELEASE.md)：固定設定、兩首全良截圖與已知限制。

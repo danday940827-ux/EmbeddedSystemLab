@@ -4,6 +4,8 @@
 
 ## 先看哪裡
 
+2026-12-17 新增展示韌體 `1.2-demo.1`：`Inc/build_profile.h` 控制輸出政策，`Demo_Left`／`Demo_Right` 分開建置產物；原開發組態與研究工具保留。指南見 [展示韌體](docs/current/DEMO_FIRMWARE.md) 與 [展示筆電](docs/current/LAPTOP_HANDOFF.md)。
+
 | 位置 | 用途 | 使用最新版時 |
 | --- | --- | --- |
 | [README.md](README.md) | 現行功能、參數、建置、限制 | 第一個閱讀入口 |
