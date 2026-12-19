@@ -2,6 +2,9 @@
 
 2026-12-19。`experiment/ble-direct` 的 v0.3 實驗；不覆寫穩定 Wi-Fi 版本。
 
+後續已更新兩板 BLE 韌體 v0.1.1，補上初始化重試／失效連線恢復，見
+[失聯恢復筆記](RECOVERY_NOTES.md)。
+
 ## 啟動與校正
 
 ```powershell

@@ -139,10 +139,12 @@ class BLEReceiver(threading.Thread):
             except asyncio.CancelledError:
                 raise
             except Exception as exc:
-                self.emit('ble_connection_error', str(exc))
+                self.emit('ble_connection_error', str(exc) or type(exc).__name__)
             finally:
+                was_active = self.active
                 self.active = False
-                self.emit('disconnected')
+                if was_active:
+                    self.emit('disconnected')
             await asyncio.sleep(.5)
 
     async def _supervise(self):

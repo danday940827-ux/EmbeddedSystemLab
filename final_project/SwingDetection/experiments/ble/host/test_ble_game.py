@@ -149,6 +149,24 @@ class WorkerTests(unittest.IsolatedAsyncioTestCase):
         hit=next(e for e in events if e.kind=='don')
         self.assertEqual(hit.hand,'left')
 
+    async def test_scan_timeout_is_named_and_not_a_phantom_disconnect(self):
+        events=queue.Queue()
+        receiver=BLEReceiver(events)
+        async def unavailable(): raise TimeoutError()
+        receiver._select_device=unavailable
+        fake=types.SimpleNamespace(BleakClient=FakeClient)
+        with patch.dict(sys.modules,bleak=fake):
+            task=asyncio.create_task(receiver._supervise())
+            for _ in range(30):
+                if any(e.kind=='ble_connection_error' for e in list(events.queue)):
+                    break
+                await asyncio.sleep(.01)
+            receiver.stop_event.set()
+            await asyncio.wait_for(task,1)
+        rows=list(events.queue)
+        self.assertEqual(next(e.payload for e in rows if e.kind=='ble_connection_error'),'TimeoutError')
+        self.assertFalse(any(e.kind=='disconnected' for e in rows))
+
 
 class DualTests(unittest.TestCase):
     def test_ids_and_disconnects_are_independent_and_hits_are_receipt_ordered(self):

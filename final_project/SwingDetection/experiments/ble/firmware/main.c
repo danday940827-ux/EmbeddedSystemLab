@@ -24,6 +24,7 @@ static uint16_t connection_handle;
 static uint32_t connection_tick;
 static uint8_t request_parameters;
 static uint8_t connected,subscribed,advertise=1,ping_pending;
+static uint32_t last_host_activity;
 static uint32_t ping_token,heartbeat,last_heartbeat,dropped,send_failures;
 static uint8_t queue[32][20];
 static unsigned head,count;
@@ -56,6 +57,7 @@ static void user_event(void *data) {
       evt_le_connection_complete *cc=(void *)meta->data;
       if(cc->status==0) {
         connected=1;subscribed=0;count=0;
+        last_host_activity=HAL_GetTick();
         connection_handle=cc->handle;connection_tick=HAL_GetTick();request_parameters=1;
         printf("BLE CONNECTED interval=%u (1.25ms units)\r\n",cc->interval);
       } else advertise=1;
@@ -69,9 +71,11 @@ static void user_event(void *data) {
       evt_gatt_attr_modified_IDB05A1 *modified=(void *)vendor->data;
       if(modified->attr_handle==tx_char+2 && modified->data_length==2) {
         subscribed=(modified->att_data[0]&1)!=0;count=0;
+        last_host_activity=HAL_GetTick();
         printf("BLE NOTIFY %u\r\n",subscribed);
       } else if(modified->attr_handle==rx_char+1 && modified->data_length==5 && modified->att_data[0]==1) {
         ping_token=get32(modified->att_data+1);ping_pending=1;
+        last_host_activity=HAL_GetTick();
       }
     }
   }
@@ -83,6 +87,8 @@ static int check(int status,const char *stage) {
 static int ble_init(void) {
   const uint8_t service_uuid[16]={0xa1,0x10,0xe0,0x81,0xd4,0x3e,0x93,0xb4,0xad,0x4c,0xe9,0xa1,0x00,0x00,0x75,0x47};
   uint8_t uuid[16];uint16_t gap,name,appearance;
+  connected=0;subscribed=0;advertise=1;ping_pending=0;request_parameters=0;
+  head=0;count=0;service=0;tx_char=0;rx_char=0;
   hci_init(user_event,NULL);
   if(!check(hci_reset(),"reset")) return 0;
   HAL_Delay(10);
@@ -122,8 +128,10 @@ int main(void) {
   hDiscoUart.Init.Mode=UART_MODE_TX_RX;hDiscoUart.Init.HwFlowCtl=UART_HWCONTROL_NONE;
   hDiscoUart.Init.OverSampling=UART_OVERSAMPLING_16;
   BSP_COM_Init(COM1,&hDiscoUart);BSP_LED_Init(LED2);
-  printf("\r\nEXPERIMENTAL BLE v0.1 " NAME "\r\n");
-  if(!ble_init()) while(1) { HAL_Delay(1000); }
+  printf("\r\nEXPERIMENTAL BLE v0.1.1 " NAME "\r\n");
+  /* BLE can be temporarily unavailable during USB/power startup. Retry instead
+     of remaining forever in the former failure-only HAL_Delay loop. */
+  while(!ble_init()) { printf("BLE INIT RETRY in 500ms\r\n");HAL_Delay(500); }
   if(BSP_ACCELERO_Init()!=ACCELERO_OK || !SwingStream_Init()) {
     printf("IMU FAILED\r\n");while(1) { HAL_Delay(1000); }
   }
@@ -133,6 +141,18 @@ int main(void) {
     /* Poll level IRQ: no SPI or HCI list operations in interrupt context. */
     for(unsigned i=0;i<5 && ble_irq();i++) if(hci_notify_asynch_evt(NULL)) break;
     hci_user_evt_proc();
+    /* The game sends a ping every 500ms. Recover a stale controller/connection
+       even if its disconnect event was lost. Allow extra time for discovery. */
+    uint32_t lease_ms=subscribed ? 8000U : 15000U;
+    if(connected && (uint32_t)(HAL_GetTick()-last_host_activity)>=lease_ms) {
+      printf("BLE RECOVERY host lease expired\r\n");
+      while(!ble_init()) {
+        printf("BLE RECOVERY RETRY in 500ms\r\n");
+        HAL_Delay(500);
+      }
+      /* Drain/recover the existing FIFO before processing newly connected hits. */
+      SwingStream_Poll(sample);
+    }
     if(advertise) {
       static uint32_t retry;
       if((int32_t)(HAL_GetTick()-retry)>=0) {
