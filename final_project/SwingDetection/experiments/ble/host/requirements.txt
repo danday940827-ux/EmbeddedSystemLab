@@ -1,1 +1,2 @@
 bleak>=1.0,<3
+pygame-ce==2.5.8

@@ -1,10 +1,18 @@
-# BLE 直連實驗 v0.1（實驗中）
+# BLE 直連實驗 v0.3：雙手遊戲與新難度（實驗中）
 
-2026-12-19。分支 `experiment/ble-direct`。這是獨立的單板 BLE 接收實驗，
-目前尚未接入太鼓遊戲。既有 Wi-Fi main、CubeIDE 組態、GUI／遊戲與依賴不修改。
-只在本目錄產生新的程式、虛擬環境及建置輸出。
+2026-12-19。分支 `experiment/ble-direct`。已接入右手及雙手太鼓遊戲；
+雙手困難版已完成使用者實玩，左右事件、校正、日誌分開。
+線上 repo 的困難／極限譜面、百萬分制及亂序揮擊判定修正，以固定版本
+`8745b08` 隔離在 `upstream_game/`，**既有 Wi-Fi main、CubeIDE 組態、遊戲入口、
+校正檔與依賴不修改**。雙手操作與本次驗證見 [DUAL_GAME.md](DUAL_GAME.md)。
 
-## 已完成的實機驗證
+```powershell
+.\start_game_ble_dual.cmd
+```
+
+右手入口仍為 `start_game_ble.cmd`。單手／雙手的 BLE 校正也互不覆寫。
+
+## v0.1 單板接收實驗的歷史驗證
 
 右手 B-L475E-IOT01A1 + Windows Intel Wireless Bluetooth，Bleak 2.1.1。
 
@@ -17,7 +25,7 @@
 - 同步請求→通知回覆 30 筆：最小 18.41 ms、中位 29.89 ms、最大 94.95 ms。
   包含初始連線協商；**不是單程傳輸延遲，也不是從揮動到音效的延遲**。
 - 接收器正常結束後，再次連線成功，收到新心跳／同步回覆。
-- 右、左組態 ARM 編譯／連結通過；左手尚未燒錄與實測。
+- 當時右、左組態 ARM 編譯／連結通過；後續左手燒錄與雙手實測見 DUAL_GAME.md。
 - Python 協定測試 4 項通過；新 firmware C 檔以 `-Wall -Wextra -Werror` 編譯。
   共用 BSP／ST middleware 仍有未使用參數警告。
 
@@ -44,7 +52,7 @@ python -m venv .venv
 此地址是本次右手板的實測值；另一塊板／重設後先重新掃描，不靠名稱自動選板。
 畫面會顯示 `hit`（DON／KA）、`heartbeat`、`sync`，並保存 JSONL。
 接收器在連線失效或 5 秒沒有有效通知時重新嘗試連線，直到測試時間到。
-Ctrl+C 結束。它不會把事件送到現有遊戲，因此遊戲入口仍使用原 Wi-Fi 版本。
+Ctrl+C 結束。`ble_probe.py` 是獨立診斷工具，不將事件送到遊戲；實玩請使用 BLE 遊戲入口。
 
 ## 韌體建置
 
@@ -81,8 +89,8 @@ BLE firmware 不需要 Wi-Fi SSID／密碼，也不初始化 Wi-Fi 模組。
 ```
 
 腳本依 ST-LINK SN 指定板子，核對備份 metadata 的 SN 及 SHA256；不操作另一塊板。
-`Restore` 路徑已準備，尚未實際執行還原；目前右手板仍跑 BLE 實驗韌體。
-左手板仍保留原版本。
+`Restore` 路徑已準備，尚未實際執行還原；目前左右手板都跑 BLE 實驗韌體。
+左手另有自己的完整備份，還原指令見 DUAL_GAME.md。
 
 ## 傳輸與時鐘
 
@@ -106,11 +114,13 @@ BLE firmware 不需要 Wi-Fi SSID／密碼，也不初始化 Wi-Fi 模組。
 Write command 為 `<BI`：opcode=1、uint32 token，回覆 type 3 通知。
 sync 的 tick／sample_ms 來自既有 FIFO snapshot，並非命令收到瞬間。
 `peak_ms` 的 sample clock、HAL tick、host perf_counter 是不同時間域，不能直接相減；
-此版只保存同步資料，尚未實作 BLE 到遊戲的 BOARD_CLOCK 映射及校正。
+`ble_probe.py` 只保存同步資料；BLE 遊戲接收器另接上既有雙階段
+sample clock→HAL→host 映射、校正及事件去重。每次重連先重新對時，未就緒時回退 RECEIVE。
 
 事件佇列最多 32 筆；超過 250 ms 的排隊事件丟棄並計數；斷線／取消訂閱後清空，
 離線動作不補送，避免重連後補打一串。Notify 送入控制器成功不代表應用層已確認；
-此階段沒有應用層 ACK／補送，host 也未加遊戲的事件去重。
+此階段沒有應用層 ACK／補送；`ble_probe.py` 保留原始通知，遊戲接收器則依每手的
+事件 ID、種類、峰值時間及 epoch 去重。
 保留事件 ID 供比對遺漏／重複。重啟會重設 ID；不能跨開機直接當作全域唯一鍵。
 
 使用 ST 原始 BlueNRG-MS ACI middleware 加板級 SPI3 port，來源與修改見
@@ -120,5 +130,5 @@ SPI 傳輸有 timeout；ST 同步 HCI 等待仍可能達 1 秒，尚不保證最
 
 ## 下一步
 
-先把 BLE 接收器接到現有 BoardEvent／遊戲架構，補齊時鐘映射、去重、連線提示及
-逐擊診斷；再實測單手遊玩、強制掉線恢復、第二塊板及雙手長測。Wi-Fi 仍是既有展示基準。
+BLE 遊戲與雙手困難版已完成短測；後續仍需強制掉線恢復、極限譜面與雙手長測。
+Wi-Fi 仍保留為既有展示基準。

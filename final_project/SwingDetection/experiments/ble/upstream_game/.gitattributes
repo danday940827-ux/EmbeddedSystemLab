@@ -1,0 +1,2 @@
+# Preserve pinned snapshot bytes so UPSTREAM.json hashes remain portable.
+* -text
