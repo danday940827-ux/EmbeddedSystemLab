@@ -1,3 +1,5 @@
+> Final Project v1.3：預設 BLE 雙手，保留獨立 Wi-Fi 入口。[安裝、操作與限制](final_project/SwingDetection/docs/current/V1_3_RELEASE.md)。
+
 # EmbeddedSystemLab
 homeworks
 板板：B-L475E-IOT01A1。環境：Windows 11、STM32CubeIDE 2.2.0。

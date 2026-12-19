@@ -210,7 +210,7 @@ def main():
     ui.init_audio()
     pygame.init()
     screen=pygame.display.set_mode(ui.SIZE)
-    pygame.display.set_caption('太鼓 Taiko — BLE 雙手實驗' if args.dual else '太鼓 Taiko — BLE 右手實驗')
+    pygame.display.set_caption('太鼓 Taiko v1.3 — BLE 雙手' if args.dual else '太鼓 Taiko v1.3 — BLE 右手')
     pygame.key.stop_text_input()
     ui.font_path()
     link=DualBLEBoardLink(args.address,args.left_address) if args.dual else BLEBoardLink(args.address)
