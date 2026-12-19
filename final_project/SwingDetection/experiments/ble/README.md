@@ -1,0 +1,124 @@
+# BLE 直連實驗 v0.1（實驗中）
+
+2026-12-19。分支 `experiment/ble-direct`。這是獨立的單板 BLE 接收實驗，
+目前尚未接入太鼓遊戲。既有 Wi-Fi main、CubeIDE 組態、GUI／遊戲與依賴不修改。
+只在本目錄產生新的程式、虛擬環境及建置輸出。
+
+## 已完成的實機驗證
+
+右手 B-L475E-IOT01A1 + Windows Intel Wireless Bluetooth，Bleak 2.1.1。
+
+- 右手韌體完整 Flash 已備份，再下載、驗證及重設 BLE 韌體。
+- 發現 `SwingBLE-R`、連線、訂閱 Notify、心跳、同步命令與回覆成功。
+- 65 秒測試窗口內收到 64 個心跳、30 個同步回覆、52 個擊打事件：
+  **DON 27、KA 25，event ID 1–52 連續**；沒有非預期斷線／格式錯誤。
+- 該窗口板端 queue_dropped、send_failures 與 host_queue_dropped 全部為 0。
+- 連線後請求 7.5–15 ms 間隔，序列埠確認 Windows 接受 **15 ms**。
+- 同步請求→通知回覆 30 筆：最小 18.41 ms、中位 29.89 ms、最大 94.95 ms。
+  包含初始連線協商；**不是單程傳輸延遲，也不是從揮動到音效的延遲**。
+- 接收器正常結束後，再次連線成功，收到新心跳／同步回覆。
+- 右、左組態 ARM 編譯／連結通過；左手尚未燒錄與實測。
+- Python 協定測試 4 項通過；新 firmware C 檔以 `-Wall -Wextra -Werror` 編譯。
+  共用 BSP／ST middleware 仍有未使用參數警告。
+
+動作總數與預期分類沒有逐筆標註，因此 52 筆連續事件不能當作 100% 辨識率或
+無線封包零遺失證明。短測結果也不能代替雙手／長測及遊戲延遲測試。
+原始實測日誌保存在本機 `logs/20261219-134134.jsonl`；不提交私人日誌。
+
+## 使用
+
+在 `SwingDetection/experiments/ble` 內執行：
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r host/requirements.txt
+.\.venv\Scripts\python.exe host/ble_probe.py
+```
+
+第一條接收命令只掃描。用掃描顯示的地址指定連線：
+
+```powershell
+.\.venv\Scripts\python.exe host/ble_probe.py --address FF:6B:06:B4:46:D5 --seconds 60
+```
+
+此地址是本次右手板的實測值；另一塊板／重設後先重新掃描，不靠名稱自動選板。
+畫面會顯示 `hit`（DON／KA）、`heartbeat`、`sync`，並保存 JSONL。
+接收器在連線失效或 5 秒沒有有效通知時重新嘗試連線，直到測試時間到。
+Ctrl+C 結束。它不會把事件送到現有遊戲，因此遊戲入口仍使用原 Wi-Fi 版本。
+
+## 韌體建置
+
+沿用既有 STM32CubeIDE 安裝的 ARM GCC 與 `SwingDetection/firmware` 的 HAL／BSP、
+startup、linker script、`swing_stream.c` 及偵測核心。**不借用舊的 .o，不改舊 ELF。**
+
+```powershell
+python build.py --hand right
+python build.py --hand left
+```
+
+如找不到工具鏈，指定 `--gcc C:/.../arm-none-eabi-gcc.exe` 或 `ARM_GCC`。
+輸出是 `build/right/SwingBLE.elf`、`.hex` 等；建置不會燒錄。
+右手 +GY=DON、+GZ=KA；左手組態沿用原本 −GZ=KA。
+BLE firmware 不需要 Wi-Fi SSID／密碼，也不初始化 Wi-Fi 模組。
+
+## 燒錄與還原
+
+目前實測右手板 ST-LINK SN：`066CFF495277504867202954`。
+已保留燒錄前的完整 1 MiB Flash，在本機：
+
+`build/right/before-ble.bin`、`build/right/before-ble.json`
+
+備份 SHA256：`57BE1CBAE609FE2E5D4D4B10A6944CCE496CFCD59C892B26DA23F1E1662D9336`。
+另有工作區 `tmp/ble_right_before_experiment.bin` 原始副本。
+備份可能含原本 Wi-Fi 設定，和建置／日誌／venv 一樣由 `.gitignore` 排除。
+
+```powershell
+# 再次燒錄；初次執行會先備份該板 Flash
+.\board.ps1 -Action Flash -Hand right -Serial 066CFF495277504867202954
+
+# 還原這塊板燒錄前的完整 Flash，並驗證、重設
+.\board.ps1 -Action Restore -Hand right -Serial 066CFF495277504867202954
+```
+
+腳本依 ST-LINK SN 指定板子，核對備份 metadata 的 SN 及 SHA256；不操作另一塊板。
+`Restore` 路徑已準備，尚未實際執行還原；目前右手板仍跑 BLE 實驗韌體。
+左手板仍保留原版本。
+
+## 傳輸與時鐘
+
+板子是 Peripheral／GATT Server，電腦是 Central／Client。
+
+| 項目 | UUID |
+| --- | --- |
+| Service | `47750000-a1e9-4cad-b493-3ed481e010a1` |
+| Notify | `47750001-a1e9-4cad-b493-3ed481e010a1` |
+| Write command | `47750002-a1e9-4cad-b493-3ed481e010a1` |
+
+每個通知固定 20 bytes，不依賴大 MTU。格式為 little-endian `<BBBBIIII`：
+版本 1、type、hand（1左／2右）、flags，接著四個 uint32。
+
+| type | flags | 四個 uint32 |
+| --- | --- | --- |
+| 1 hit | 1 DON／2 KA | event_id、peak_ms、sample epoch、queued_tick_ms |
+| 2 heartbeat | clock_ready | sequence、HAL tick、丟棄事件數、送出失敗次數 |
+| 3 sync | clock_ready | token、snapshot HAL tick、sample epoch、sample_ms |
+
+Write command 為 `<BI`：opcode=1、uint32 token，回覆 type 3 通知。
+sync 的 tick／sample_ms 來自既有 FIFO snapshot，並非命令收到瞬間。
+`peak_ms` 的 sample clock、HAL tick、host perf_counter 是不同時間域，不能直接相減；
+此版只保存同步資料，尚未實作 BLE 到遊戲的 BOARD_CLOCK 映射及校正。
+
+事件佇列最多 32 筆；超過 250 ms 的排隊事件丟棄並計數；斷線／取消訂閱後清空，
+離線動作不補送，避免重連後補打一串。Notify 送入控制器成功不代表應用層已確認；
+此階段沒有應用層 ACK／補送，host 也未加遊戲的事件去重。
+保留事件 ID 供比對遺漏／重複。重啟會重設 ID；不能跨開機直接當作全域唯一鍵。
+
+使用 ST 原始 BlueNRG-MS ACI middleware 加板級 SPI3 port，來源與修改見
+[THIRD_PARTY.md](THIRD_PARTY.md)。所有 SPI／HCI 在 main context 執行。
+SPI 傳輸有 timeout；ST 同步 HCI 等待仍可能達 1 秒，尚不保證最壞延遲。
+104 Hz 偵測及 FIFO 異常保護沿用原版，不開啟六軸 BLE 串流。
+
+## 下一步
+
+先把 BLE 接收器接到現有 BoardEvent／遊戲架構，補齊時鐘映射、去重、連線提示及
+逐擊診斷；再實測單手遊玩、強制掉線恢復、第二塊板及雙手長測。Wi-Fi 仍是既有展示基準。
