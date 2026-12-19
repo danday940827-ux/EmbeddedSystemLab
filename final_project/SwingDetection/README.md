@@ -1,3 +1,7 @@
+# SwingDetection v1.3 — BLE 雙手太鼓
+
+預設雙擊 `start_game.cmd` 使用 BLE 雙手；Wi-Fi 請用 `start_game_wifi.cmd`。安裝、供電測試與已知限制見 [v1.3 指南](docs/current/V1_3_RELEASE.md)。
+
 # SwingDetection v1.2 — 空中 DON／KA 揮擊偵測與太鼓遊戲
 
 **2026-12-17 展示韌體：** 新增 `Demo_Left`／`Demo_Right`，共用完整偵測與保護、固定事件模式、精簡串口及傳輸；原開發組態保留。已完成軟體驗證、左右板燒錄、標籤／事件接收／時間同步檢查；尚未完成完整遊玩與展示環境長測，見 [展示韌體指南](docs/current/DEMO_FIRMWARE.md)。

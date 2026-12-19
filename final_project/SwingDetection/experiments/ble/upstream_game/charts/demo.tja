@@ -1,0 +1,28 @@
+TITLE:示範曲 Demo
+BPM:120
+OFFSET:-2.0
+WAVE:
+
+// 1 = 咚 DON, 2 = 咖 KA. Quarter notes or slower: the board needs 500 ms between hits.
+#START
+// 1-4: DON only
+1000,
+1000,
+1010,
+1010,
+// 5-8: add KA
+2000,
+2020,
+1020,
+1020,
+// 9-12: quarter notes
+1111,
+2222,
+1212,
+1122,
+// 13-16: finish
+1210,
+2120,
+1111,
+1000,
+#END

@@ -1,0 +1,18 @@
+{
+  "repository": "https://github.com/danday940827-ux/EmbeddedSystemLab",
+  "revision": "8745b084e3c65c95034bed719ced43d447dfcaf3",
+  "source_prefix": "final_project/SwingDetection/host/",
+  "sha256": {
+    "charts/demo.tja": "4c26b74a872d4e9f4f55dac493333eee0f835825c2111847cc741d68abf2ba5f",
+    "charts/ninja2.tja": "b2e95b85a2455d832415c1544938387fd78ad82c289f265e3544c9edac7c3dd4",
+    "charts/ninja2_hard.tja": "61ecc6a12f4042f0294deb2ef3604e836e36a0e06860ab6ae7abf48bea3b61ab",
+    "charts/ninja2_max.tja": "1f64d1b69cd851335b4e24ba08556125fba4193518df90df94429a2f4c998686",
+    "songs/CREDITS.md": "155b2a9d0f25c9ca2a1eb6d644fbc99377f2114e3b21f5305b56cf72fdc487f1",
+    "songs/ninja-adventure-2.ogg": "23d11bd5ec654fa4373ab449b1bff5a99927614610f81d0384d570b9cb268738",
+    "taiko_core.py": "6cde1cf389d32b8d30d61efa19d80d5e365b496baee8eb503aadd3367ec8ddc4",
+    "taiko_game.py": "18ab8453f3bfd64ff1e49e57c0ae69df8a788a9cb8f4b61195dee3d9e29fc296",
+    "test_dual_board.py": "04fa1937016fda9fa28dedf87a1d26902381233a05537c70a9effb984e448977",
+    "test_taiko_core.py": "c9cc707d73d1e3f1b822f9bcb3300f2662a9892164e7490ac45d9cb245b2b971",
+    "test_taiko_game.py": "ecb55e6f2ed3e5716e926a2ac41bf73af67a93d316b17a403ceaad7c1d912164"
+  }
+}

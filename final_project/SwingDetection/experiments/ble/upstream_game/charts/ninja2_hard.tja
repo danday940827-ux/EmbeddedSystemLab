@@ -1,0 +1,36 @@
+TITLE:忍者冒險 Ninja Adventure 困難
+BPM:120
+OFFSET:-0.012
+WAVE:../songs/ninja-adventure-2.ogg
+
+// 1 = 咚 DON, 2 = 咖 KA. 105 notes. 8 slots per bar: an eighth note is 250 ms, the shortest gap here.
+#START
+// 1-4: intro, quarters first, the first eighths at the end of bar 4
+00000000,
+10001000,
+10101000,
+10101011,
+// 5-12: first phrase, eighths in twos and threes
+10112010,
+10112020,
+10112010,
+11102020,
+10112010,
+10112020,
+11202210,
+11201110,
+// 13: break
+10000000,
+// 14-18: second phrase, runs of four, then syncopation
+11220010,
+11220020,
+11220011,
+10112201,
+10112201,
+// 19-20: climax, long eighth-note runs
+11221120,
+11221122,
+// 21-22: ending
+10112010,
+10111000,
+#END
