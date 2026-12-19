@@ -86,7 +86,7 @@ class PlayTests(TempDirTest):
         notes = len(self.chart.notes)
         judge = self.play(hit_notes=True, shot_note=notes // 2).judge
         self.assertEqual(judge.grades, [Grade.GOOD] * notes)
-        self.assertEqual((judge.score, judge.max_combo), (300 * notes, notes))
+        self.assertEqual((judge.score, judge.max_combo), (1_000_000, notes))
 
         game.step(g, game.ResultScene(g, self.chart, judge, g.log_dir / '20261202-101010.csv', fallbacks=2), self.surface)
         save(self.surface, 'result.png')
