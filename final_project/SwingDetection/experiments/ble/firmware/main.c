@@ -25,6 +25,8 @@ static uint32_t connection_tick;
 static uint8_t request_parameters;
 static uint8_t connected,subscribed,advertise=1,ping_pending;
 static uint32_t last_host_activity;
+static uint32_t boot_reset_csr,boot_flash_optr,ble_initializations;
+static uint8_t boot_info_pending;
 static uint32_t ping_token,heartbeat,last_heartbeat,dropped,send_failures;
 static uint8_t queue[32][20];
 static unsigned head,count;
@@ -49,8 +51,10 @@ static void user_event(void *data) {
   if(uart->type!=HCI_EVENT_PKT) return;
   hci_event_pckt *event=(void *)uart->data;
   if(event->evt==EVT_DISCONN_COMPLETE) {
+    evt_disconn_complete *dc=(void *)event->data;
     connected=0;subscribed=0;advertise=1;count=0;ping_pending=0;request_parameters=0;
-    printf("BLE DISCONNECTED\r\n");
+    printf("BLE DISCONNECTED tick=%lu status=0x%02x reason=0x%02x\r\n",
+      (unsigned long)HAL_GetTick(),dc->status,dc->reason);
   } else if(event->evt==EVT_LE_META_EVENT) {
     evt_le_meta_event *meta=(void *)event->data;
     if(meta->subevent==EVT_LE_CONN_COMPLETE) {
@@ -71,6 +75,7 @@ static void user_event(void *data) {
       evt_gatt_attr_modified_IDB05A1 *modified=(void *)vendor->data;
       if(modified->attr_handle==tx_char+2 && modified->data_length==2) {
         subscribed=(modified->att_data[0]&1)!=0;count=0;
+        boot_info_pending=subscribed;
         last_host_activity=HAL_GetTick();
         printf("BLE NOTIFY %u\r\n",subscribed);
       } else if(modified->attr_handle==rx_char+1 && modified->data_length==5 && modified->att_data[0]==1) {
@@ -88,6 +93,7 @@ static int ble_init(void) {
   const uint8_t service_uuid[16]={0xa1,0x10,0xe0,0x81,0xd4,0x3e,0x93,0xb4,0xad,0x4c,0xe9,0xa1,0x00,0x00,0x75,0x47};
   uint8_t uuid[16];uint16_t gap,name,appearance;
   connected=0;subscribed=0;advertise=1;ping_pending=0;request_parameters=0;
+  boot_info_pending=0;ble_initializations++;
   head=0;count=0;service=0;tx_char=0;rx_char=0;
   hci_init(user_event,NULL);
   if(!check(hci_reset(),"reset")) return 0;
@@ -121,6 +127,11 @@ int __io_putchar(int ch) { HAL_UART_Transmit(&hDiscoUart,(uint8_t *)&ch,1,50);re
 void SysTick_Handler(void) { HAL_IncTick(); }
 void EXTI15_10_IRQHandler(void) { HAL_GPIO_EXTI_IRQHandler(GPIO_PIN_11); }
 int main(void) {
+  /* Capture once before HAL/peripheral initialization. Flags can accumulate;
+     clear them only after preserving this boot's snapshot in RAM. */
+  boot_reset_csr=RCC->CSR;
+  boot_flash_optr=FLASH->OPTR;
+  __HAL_RCC_CLEAR_RESET_FLAGS();
   HAL_Init();clock_init();
   hDiscoUart.Instance=DISCOVERY_COM1;
   hDiscoUart.Init.BaudRate=115200;hDiscoUart.Init.WordLength=UART_WORDLENGTH_8B;
@@ -128,7 +139,14 @@ int main(void) {
   hDiscoUart.Init.Mode=UART_MODE_TX_RX;hDiscoUart.Init.HwFlowCtl=UART_HWCONTROL_NONE;
   hDiscoUart.Init.OverSampling=UART_OVERSAMPLING_16;
   BSP_COM_Init(COM1,&hDiscoUart);BSP_LED_Init(LED2);
-  printf("\r\nEXPERIMENTAL BLE v0.1.1 " NAME "\r\n");
+  printf("\r\nEXPERIMENTAL BLE v0.1.2 " NAME "\r\n");
+  printf("BOOT_RESET,1,%u,csr=0x%08lx,optr=0x%08lx,BOR=%u,PIN=%u,SFT=%u,IWDG=%u,WWDG=%u,LOWPOWER=%u,OPTION=%u,FIREWALL=%u\r\n",
+    HAND,(unsigned long)boot_reset_csr,(unsigned long)boot_flash_optr,
+    (unsigned)((boot_reset_csr&RCC_CSR_BORRSTF)!=0),(unsigned)((boot_reset_csr&RCC_CSR_PINRSTF)!=0),
+    (unsigned)((boot_reset_csr&RCC_CSR_SFTRSTF)!=0),(unsigned)((boot_reset_csr&RCC_CSR_IWDGRSTF)!=0),
+    (unsigned)((boot_reset_csr&RCC_CSR_WWDGRSTF)!=0),(unsigned)((boot_reset_csr&RCC_CSR_LPWRRSTF)!=0),
+    (unsigned)((boot_reset_csr&RCC_CSR_OBLRSTF)!=0),(unsigned)((boot_reset_csr&RCC_CSR_FWRSTF)!=0));
+  printf("BOOT_RESET_CLEARED,csr=0x%08lx\r\n",(unsigned long)RCC->CSR);
   /* BLE can be temporarily unavailable during USB/power startup. Retry instead
      of remaining forever in the former failure-only HAL_Delay loop. */
   while(!ble_init()) { printf("BLE INIT RETRY in 500ms\r\n");HAL_Delay(500); }
@@ -145,7 +163,8 @@ int main(void) {
        even if its disconnect event was lost. Allow extra time for discovery. */
     uint32_t lease_ms=subscribed ? 8000U : 15000U;
     if(connected && (uint32_t)(HAL_GetTick()-last_host_activity)>=lease_ms) {
-      printf("BLE RECOVERY host lease expired\r\n");
+      printf("BLE RECOVERY host lease expired tick=%lu init=%lu\r\n",
+        (unsigned long)HAL_GetTick(),(unsigned long)ble_initializations);
       while(!ble_init()) {
         printf("BLE RECOVERY RETRY in 500ms\r\n");
         HAL_Delay(500);
@@ -170,7 +189,11 @@ int main(void) {
         printf("BLE REQUEST 7.5-15ms status=0x%02x\r\n",status);request_parameters=0;
       }
       uint8_t p[20];uint32_t epoch,tick,ms;int ready=SwingStream_GetClock(&epoch,&tick,&ms);
-      if(count) {
+      if(boot_info_pending) {
+        packet(p,4,0,boot_reset_csr,boot_flash_optr,ble_initializations,0x00000102U);
+        if(aci_gatt_update_char_value(service,tx_char,0,20,p)==0) boot_info_pending=0;
+        else send_failures++;
+      } else if(count) {
         if((uint32_t)(HAL_GetTick()-get32(queue[head]+16))>250) { head=(head+1)%32;count--;dropped++; }
         else if(aci_gatt_update_char_value(service,tx_char,0,20,queue[head])==0) { head=(head+1)%32;count--; }
         else send_failures++;

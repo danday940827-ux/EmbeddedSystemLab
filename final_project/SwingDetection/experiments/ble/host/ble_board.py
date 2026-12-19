@@ -134,6 +134,8 @@ class BLEReceiver(threading.Thread):
                         elif row['type'] == 'hit':
                             self.emit('ble_hit', row, stamp)
                             self.emit(row['hit'].lower(), PeakEvent(row['event_id'],row['peak_ms'],row['epoch']), stamp)
+                        elif row['type'] == 'boot':
+                            self.emit('ble_boot',row,stamp)
                     if overflow:
                         raise RuntimeError('BLE notification queue overflow')
             except asyncio.CancelledError:

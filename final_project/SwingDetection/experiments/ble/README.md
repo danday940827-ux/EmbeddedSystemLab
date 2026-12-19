@@ -12,6 +12,10 @@
 
 右手入口仍為 `start_game_ble.cmd`。單手／雙手的 BLE 校正也互不覆寫。
 
+調查自動重啟時，兩板另已更新至 BLE 診斷韌體 v0.1.2；開機原因與 UART／BLE
+收集工具見 [重置來源紀錄](RESET_DIAGNOSTICS.md)。目前已區分「MCU NRST 重啟」與
+「MCU 未重啟的 BLE 逾時」，仍在追查具體觸發因素。
+
 ## v0.1 單板接收實驗的歷史驗證
 
 右手 B-L475E-IOT01A1 + Windows Intel Wireless Bluetooth，Bleak 2.1.1。

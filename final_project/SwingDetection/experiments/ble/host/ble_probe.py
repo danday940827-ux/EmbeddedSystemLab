@@ -10,6 +10,7 @@ from pathlib import Path
 import struct
 import time
 import uuid
+from reset_cause import decode_reset
 
 SERVICE_UUID = '47750000-a1e9-4cad-b493-3ed481e010a1'
 NOTIFY_UUID = '47750001-a1e9-4cad-b493-3ed481e010a1'
@@ -33,6 +34,9 @@ def decode_packet(data):
     elif kind == 3 and flags in (0, 1):
         row.update(type='sync', clock_ready=bool(flags), token=a,
                    snapshot_tick_ms=b, epoch=c, sample_ms=d)
+    elif kind == 4 and flags == 0:
+        row.update(type='boot',reset_csr=a,flash_optr=b,ble_initializations=c,firmware_version=d,
+                   **decode_reset(a))
     else:
         raise ValueError('unknown packet type or flags')
     return row
