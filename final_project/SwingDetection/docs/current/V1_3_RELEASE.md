@@ -1,4 +1,6 @@
-# v1.3 — BLE 雙手預設入口
+# v1.3 — BLE 雙手正式採用
+
+BLE 雙手為正式版採用方式，Wi-Fi 為備用。從新下載 repo 開始的完整安裝、左右燒錄及回退步驟見 [專案 README](../../README.md)。
 
 在 `SwingDetection` 目錄雙擊 `start_game.cmd`，預設連接左右 BLE 板。
 `start_game_wifi.cmd` 是獨立 Wi-Fi 入口；原 `host/start_game.cmd` 也仍可使用。

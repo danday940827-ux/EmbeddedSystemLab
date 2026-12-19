@@ -1,6 +1,132 @@
-# SwingDetection v1.3 — BLE 雙手太鼓
+# SwingDetection v1.3 — BLE 雙手空中太鼓
 
-預設雙擊 `start_game.cmd` 使用 BLE 雙手；Wi-Fi 請用 `start_game_wifi.cmd`。安裝、供電測試與已知限制見 [v1.3 指南](docs/current/V1_3_RELEASE.md)。
+**BLE 雙手是正式版採用的預設連線方式。** Wi-Fi 保留為獨立備用方案。
+BLE 實作仍放在 `experiments/ble/`，這是沿用的目錄名稱，不代表需要另找實驗分支。
+請整份下載 repo，不要只複製啟動檔或單一 Python 程式。
+
+## 1. 準備與下載
+
+本指南以 Windows 11、Python 3.11、STM32CubeIDE 2.2.0、STM32CubeProgrammer、
+兩塊 B-L475E-IOT01A（左／右手）及電腦藍牙為基準。燒錄用 USB 線必須支援資料傳輸。
+CubeIDE 提供 ARM GCC；CubeProgrammer 提供 ST-LINK 驅動與燒錄 CLI。
+以下安裝命令在 PowerShell 執行；燒錄腳本預設在 `C:ST` 尋找 CubeProgrammer。
+
+```powershell
+git clone https://github.com/danday940827-ux/EmbeddedSystemLab.git
+cd EmbeddedSystemLab
+git switch main
+git pull --ff-only
+cd final_project/SwingDetection
+```
+
+已下載者在 repo 根目錄執行 `git pull --ff-only`，再進入上述 SwingDetection 目錄。
+本指南的相對路徑皆以此目錄為起點。已安裝 Python 時，可用 `python --version` 確認版本。
+
+## 2. 安裝 BLE 遊戲環境
+
+```powershell
+python -m venv experiments/ble/.venv
+.experimentsle.venvScriptspython.exe -m pip install -r experiments/ble/host/requirements.txt
+```
+
+不需啟用虛擬環境；啟動檔會使用這個環境。BLE 不需設定 Wi-Fi SSID、密碼、IP 或 TCP 防火牆。
+
+## 3. 分別建置左右手韌體
+
+```powershell
+python experiments/ble/build.py --hand right
+python experiments/ble/build.py --hand left
+```
+
+產物分別為 `experiments/ble/build/right/SwingBLE.elf`、
+`experiments/ble/build/left/SwingBLE.elf`，並附 `.hex`。建置不會自動燒錄。
+找不到工具鏈時，在每條命令加 `--gcc "C:/實際安裝路徑/arm-none-eabi-gcc.exe"`。
+BLE 不使用 CubeIDE 的 Wi-Fi `Debug`／`Demo` ELF；請勿燒錯。
+
+## 4. 確認手別並燒錄
+
+先只接右手板的 **ST-LINK USB**。開啟 STM32CubeProgrammer，選 ST-LINK／SWD，
+Refresh 並記下這塊板子的 ST-LINK Serial Number。用自己的序號替換下例；不要照抄他人的序號。
+關閉 CubeProgrammer 連線，讓腳本能使用 ST-LINK，再執行：
+
+```powershell
+.experimentsleoard.ps1 -Action Flash -Hand right -Serial "你的右手STLINK序號"
+```
+
+換成只接左手板，確認它自己的序號後執行：
+
+```powershell
+.experimentsleoard.ps1 -Action Flash -Hand left -Serial "你的左手STLINK序號"
+```
+
+若 PowerShell 阻擋腳本，可僅對這次執行使用
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\experiments\ble\board.ps1 -Action Flash -Hand right -Serial "你的右手STLINK序號"`，左手改成 left 及自己的序號。
+確認輸出 `Flash verified`。腳本首次燒錄前會備份原板完整 Flash，驗證序號與 SHA256，
+備份不完整會停止燒錄；備份保存在各手 `build/`，請另行妥善保存，不要上傳 Git。
+`build/` 不隨 repo 提供；不能使用同學的 Flash 備份還原自己的板。
+
+## 5. 啟動、確認及校正
+
+開啟電腦藍牙，讓兩板供電，每個手別只開一塊板；先關閉其他遊戲／BLE probe 接收器。
+目前建議沿用測試較穩定的外部 USB 供電配置，揮動時避免拉扯接頭、接觸 RESET 或金屬接點。
+右手同線改外部供電後測試穩定，但尚未證實先前重置的唯一原因。
+
+```powershell
+.start_game.cmd
+```
+
+也可在檔案總管雙擊 `SwingDetection/start_game.cmd`。這會啟動 **BLE 雙手**。
+右手廣播名稱 `SwingBLE-R`、左手 `SwingBLE-L`；不需先在 Windows 手動配對。
+底部確認兩手都已連線、對時就緒，再交替揮動確認 DON／KA 都有反應。
+
+按 **C** 進行打擊延遲校正，分別依畫面提示校正左右手；按 **Esc** 回選曲，
+↑／↓ 選 Demo 或忍者冒險普通／困難／極限，**Enter／Space** 開始。
+換電腦或握法後重新確認校正；聲音畫面同步使用 **V**。
+BLE 雙手校正保存在 `experiments/ble/local/taiko_ble_dual.json`，
+紀錄在 `experiments/ble/logs/dual_game/`，不會覆寫 Wi-Fi 校正。
+
+找不到某手時，檢查供電、手別韌體、藍牙及其他接收器是否佔用。
+可掃描取得自己的地址，再明確指定：
+
+```powershell
+.experimentsle.venvScriptspython.exe experiments/ble/host/ble_probe.py
+.start_game.cmd --address "右手BLE地址" --left-address "左手BLE地址"
+```
+
+掃描工具結束後再開遊戲。遇到斷線先保留紀錄，不急著按 RESET；
+診斷見 [重置來源與已知問題](experiments/ble/RESET_DIAGNOSTICS.md)。
+
+## 6. 切回 Wi-Fi 備用方案
+
+**換啟動檔不會更換板子韌體。** 先關閉 BLE 遊戲，再選以下其中一種方式：
+
+- 原本就有可用的 Wi-Fi 韌體備份：確認是自己同一塊板的備份，分別執行
+  `board.ps1 -Action Restore -Hand right -Serial "你的右手STLINK序號"` 及 left。
+  腳本在 `experiments/ble/`；Restore 只還原燒 BLE 前的內容，不保證那份內容原本就是 Wi-Fi。
+- 新同學或沒有可用備份：依 [左右手 Wi-Fi 設定](docs/current/HOTSPOT_TRIAL.md)
+  填自己的 2.4 GHz Wi-Fi、電腦 IPv4 與左右 TCP 8002／8003；在 CubeIDE
+  建置並燒錄相應的 `Demo_Right`／`Demo_Left`，ELF 路徑見 [Wi-Fi 韌體指南](docs/current/DEMO_FIRMWARE.md)。
+
+安裝獨立 Wi-Fi host 環境並啟動：
+
+```powershell
+python -m venv host/.venv
+.host.venvScriptspython.exe -m pip install -r host/requirements.txt
+.start_game_wifi.cmd
+```
+
+允許 Python 通過私人網路防火牆，確認電腦和兩板在同一網路，左右手皆連線後校正。
+原 `host/start_game.cmd` 仍是 Wi-Fi 入口。Wi-Fi 校正在 `host/taiko_local.json`；
+切回 BLE 時重新燒錄左右 BLE ELF，再使用根目錄 `start_game.cmd`。
+
+發布驗證、實玩結果與限制見 [v1.3 發布紀錄](docs/current/V1_3_RELEASE.md)。
+正式採用 BLE 不代表已保證所有電腦或長時間遊玩皆零斷線。
+
+---
+
+## Wi-Fi 舊版與偵測研究參考
+
+以下保留 v1.2／舊版 Wi-Fi 設定與研究背景；新版 BLE 安裝及燒錄請以上方步驟為準。
 
 # SwingDetection v1.2 — 空中 DON／KA 揮擊偵測與太鼓遊戲
 

@@ -1,3 +1,5 @@
+> 此目錄是 Wi-Fi 備用 host 與共用模組；這裡的 `start_game.cmd` 使用 Wi-Fi。正式 BLE 雙手請從專案根目錄 `start_game.cmd` 啟動。 完整[安裝、燒錄與啟動指南](../README.md)。
+
 # Host 程式用途
 
 2026-12-17：共用 `tcp_server.py` 已支援 DEV／DEMO、左右手與版本的 BUILD 標籤；原版遊戲可接收兩種韌體，沒有新增遊戲分支或修改計分／校正。展示筆電請依 [更新與啟動步驟](../docs/current/LAPTOP_HANDOFF.md)；不要只更新遊戲單檔。
