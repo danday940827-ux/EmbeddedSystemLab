@@ -15,6 +15,7 @@ sys.path.insert(0, str(UPSTREAM_GAME))
 
 import pygame
 import taiko_game as ui
+import demo_ui
 from chart_library import CHARTS, SONGS, PRIVATE, load_chart
 from board_events import Align, host_ms
 from ble_board import BLEBoardLink, DualBLEBoardLink
@@ -160,6 +161,7 @@ def run(screen, game, *, auto_chart=None):
                     return
             if event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and hasattr(scene,'on_click'):
                 scene=scene.on_click(event.pos)
+        if getattr(game,'demo_presentation',False):scene=demo_ui.adapt_scene(scene)
         if auto_chart and not started and game.link.sample_clock_ready:
             scene=ui.PlayScene(game,load_chart(auto_chart,songs_root=game.library_songs)[0])
             started=True
@@ -170,6 +172,7 @@ def run(screen, game, *, auto_chart=None):
                 'notes':len(scene.session.chart.notes),'config':ui.config_json(game.config)})
         previous_scene=scene
         scene=ui.step(game,scene,screen)
+        if getattr(game,'demo_presentation',False):scene=demo_ui.adapt_scene(scene)
         if playing and isinstance(scene,ui.ResultScene):
             judge=scene.judge
             game.performance.write('ble_play_result',payload={'title':scene.chart.title,'score':judge.score,
@@ -178,7 +181,8 @@ def run(screen, game, *, auto_chart=None):
         elif playing and scene is not previous_scene:
             game.performance.write('ble_play_interrupted',payload={'title':previous_scene.session.chart.title})
         # Cover the stable status line with BLE-specific connection information.
-        draw_ble_status(screen,game)
+        if getattr(game,'demo_presentation',False):demo_ui.draw_connection_footer(screen,game)
+        else:draw_ble_status(screen,game)
         begin=time.perf_counter()
         pygame.display.flip()
         presented=host_ms()
@@ -235,6 +239,7 @@ def main():
     link=DualBLEBoardLink(args.address,args.left_address) if args.dual else BLEBoardLink(args.address)
     game=ui.Game(load_ble_entries(charts_dir,songs_root=songs_dir),config,link,config_path=config_path,log_dir=log_dir)
     game.library_songs=songs_dir
+    game.demo_presentation=not args.practice
     game.performance.enabled=True
     game.performance.write('ble_session',payload={'transport':'BLE','hand':'dual' if args.dual else 'right',
         'library':'private_practice' if args.practice else 'demo',

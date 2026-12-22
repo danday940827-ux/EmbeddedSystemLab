@@ -17,7 +17,7 @@ FIXED=(
     'ble/DEMO_PACKAGE.md','ble/DEMO_PREPARATION.md',
 )
 BLE_MODULES=('ble_game.py','ble_board.py','ble_probe.py','reset_cause.py',
-             'chart_library.py','check_charts.py')
+             'chart_library.py','check_charts.py','demo_ui.py')
 AUDIO={'.ogg','.wav','.mp3','.flac'}
 
 

@@ -1,5 +1,7 @@
 # SwingDetection v1.3 — BLE 雙手空中太鼓
 
+正式 BLE 入口已使用展示介面，保留完整校正與計時操作；畫面範圍與維持不變的功能見 [展示介面說明](ble/DEMO_INTERFACE.md)。
+
 私人練習使用 `start_practice.cmd`，音樂／譜面放在忽略的 `ble/private_practice/`；正式入口與 Demo 匯出不會包含它們。操作與匯出方式見 [私人曲庫管理](ble/PRIVATE_PRACTICE.md)。
 
 **BLE 雙手是正式版採用的預設連線方式。** Wi-Fi 保留為獨立備用方案。

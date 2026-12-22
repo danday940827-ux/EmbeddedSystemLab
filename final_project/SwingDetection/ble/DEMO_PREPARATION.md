@@ -1,5 +1,7 @@
 # 最終 Demo 整理前的確認
 
+正式入口的介面已整理，操作見 [展示介面說明](DEMO_INTERFACE.md)；最終封版仍需實際電腦試玩。
+
 正式 Demo 只讀 `charts/`、`songs/`；私人內容放在忽略的 `private_practice/`。封裝請從專案根目錄執行 `./ble/.venv/Scripts/python.exe ble/host/export_demo.py`，不要直接壓縮整個工作資料夾。這是電腦端執行包，板子需預先燒好韌體。
 
 目前是正式 BLE 版本的整理基礎，尚未凍結為最終 Demo。
