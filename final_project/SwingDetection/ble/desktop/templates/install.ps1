@@ -13,14 +13,25 @@ $manifest=Get-Content -LiteralPath (Join-Path $source 'manifest.json') -Raw -Enc
 if(-not $Destination){$Destination=Join-Path $env:LOCALAPPDATA ("TaikoDemo/"+$package.package_id)}
 $target=[IO.Path]::GetFullPath($Destination)
 if($target -eq $source -or $target.StartsWith($source+[IO.Path]::DirectorySeparatorChar)){throw 'Choose an installation folder outside the extracted source'}
+function AssertPathItem($item){
+  # OneDrive cloud files can carry ReparsePoint without redirecting the path.
+  # PowerShell identifies actual path redirections as SymbolicLink/Junction.
+  if(($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+     ([string]$item.LinkType -in @('SymbolicLink','Junction'))){
+    throw 'Symbolic links and junctions inside the package or installation are not allowed'
+  }
+}
 function CheckedPath([string]$root,[string]$relative){
   $path=[IO.Path]::GetFullPath((Join-Path $root $relative))
   if(-not $path.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Manifest path escapes package root'}
   $current=$path
   while($current){
     if(Test-Path -LiteralPath $current){
-      if((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked paths are not allowed during installation'}
+      AssertPathItem (Get-Item -LiteralPath $current -Force)
     }
+    # The selected root is the boundary; do not reject user-profile/OneDrive
+    # links above it, which cannot be reached through manifest traversal.
+    if($current -eq $root){break}
     $parent=Split-Path -Path $current -Parent
     if($parent -eq $current){break}; $current=$parent
   }

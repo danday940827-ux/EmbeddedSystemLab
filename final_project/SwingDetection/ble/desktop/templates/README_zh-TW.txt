@@ -9,6 +9,7 @@
 2. 雙擊 INSTALL.cmd。安裝至目前使用者的 LocalAppData\TaikoDemo\版本資料夾，建立桌面 BLE／Wi-Fi 捷徑。
 3. 不需管理員權限或上網，不會改系統 Python、PATH、防火牆或全域 PowerShell 設定。
 4. 也可直接在解壓縮資料夾執行 start_game.cmd；整個資料夾必須一起保留。
+5. 可從 OneDrive 桌面解壓目錄安裝；若檔案只有雲端副本，請先讓整個資料夾下載完成。
 
 二、第一次使用
 1. 開啟電腦藍牙；關閉舊電腦的遊戲／BLE 接收器，避免板子被佔用。

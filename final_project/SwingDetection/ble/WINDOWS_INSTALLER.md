@@ -16,6 +16,10 @@
 3. 也可直接執行解壓縮資料夾最上層的 `start_game.cmd`，整份資料夾必須一起保留。
 4. `CHECK_PC.cmd` 核對套件、檔案與正式譜面；完整說明為包內 `README_zh-TW.txt`。
 
+可從 OneDrive 桌面解壓目錄安裝；只有雲端副本時，先讓整個資料夾下載完成。
+舊包若出現 `Linked paths are not allowed during installation`，請重新下載修正版 ZIP，
+解壓至新資料夾後再執行 INSTALL；不要只改安裝腳本，否則會和檔案校驗清單不符。
+
 ## 現場操作
 
 關閉舊電腦的遊戲／BLE 接收器，開啟展示電腦的藍牙；建議板子外部 USB 供電。
@@ -41,5 +45,6 @@ python ble/desktop/verify_windows.py
 
 建置機需上網；目標電腦不需要。建置工具只使用既有公開匯出白名單。
 測試在工作區內的中文／空白路徑解壓安裝，核對實際捷徑，模擬無系統中文字型，
+另模擬 OneDrive 雲端重新解析標記，實測解壓根目錄上層的 junction 可用、包內 junction 與路徑越界仍被拒絕。
 啟動 BLE 與 Wi-Fi 畫面（傳輸由替身取代），並檢查重裝保留校正、拒絕損壞來源及保護既有資料夾。
 安裝包、下載快取與測試紀錄留在被 Git 忽略的 `build/windows/`。

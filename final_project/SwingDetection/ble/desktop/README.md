@@ -11,6 +11,8 @@
 - `templates/launch.py`：呼叫原遊戲，缺少原有 CJK 字型時載入內附 Noto 字型，不安裝系統字型。
 - `verify_windows.py`／`verify_shortcuts.ps1`：對真正的 ZIP 做工作區安裝與捷徑驗證；
   遊戲畫面使用替身傳輸，避免占用實際板子。
+- `verify_paths.ps1`：載入真正的路徑檢查函式，模擬雲端 ReparsePoint metadata，並以工作區內實際 junction
+  驗證上層路徑可用、包內重導向與 manifest 越界被拒絕；不宣稱取代真正 OneDrive 裝置測試。
 
 從專案根目錄執行 `python ble/desktop/build_windows.py`；或用
 `--project C:/path/to/final_project/SwingDetection` 明確指定要打包的公開原始碼。
