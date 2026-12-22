@@ -1,5 +1,7 @@
 """Verify the real offline ZIP and installer inside workspace-only test folders."""
 import hashlib
+import ctypes
+from ctypes import wintypes
 import json
 import os
 from pathlib import Path
@@ -39,11 +41,35 @@ def main():
     print(run([PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',HERE/'verify_paths.ps1',
                '-Installer',source/'install.ps1','-TestRoot',folder,'-Source',contents,'-Alias',alias]),flush=True)
     source=alias/source.name
-    destination=folder/'安裝位置 with spaces'
+    metadata=json.loads((source/'package.json').read_text(encoding='utf-8'))
+    local_data=folder/'本機資料 local app data'
+    incomplete=local_data/'TaikoDemo'/metadata['package_id']
+    incomplete.mkdir(parents=True)
+    (incomplete/'keep.txt').write_text('previous incomplete install: preserve')
+    destination=incomplete.with_name(incomplete.name+'-retry-2')
     shortcuts=folder/'桌面 捷徑'
     install=[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',source/'install.ps1',
-             '-Destination',destination,'-ShortcutDirectory',shortcuts]
-    print(run(install),flush=True)
+             '-ShortcutDirectory',shortcuts]
+    install_env=dict(os.environ,LOCALAPPDATA=str(local_data))
+    # Hold the same user-session mutex from a different process. Installation
+    # must fail before copying anything, instead of racing a second installer.
+    kernel=ctypes.WinDLL('kernel32',use_last_error=True)
+    kernel.CreateMutexW.argtypes=[ctypes.c_void_p,wintypes.BOOL,wintypes.LPCWSTR]
+    kernel.CreateMutexW.restype=wintypes.HANDLE
+    kernel.ReleaseMutex.argtypes=[wintypes.HANDLE]
+    kernel.CloseHandle.argtypes=[wintypes.HANDLE]
+    handle=kernel.CreateMutexW(None,True,'Local\\TaikoDemoInstaller-'+metadata['package_id'])
+    assert handle
+    try:
+        result=subprocess.run([str(x) for x in install],env=install_env,capture_output=True)
+        assert result.returncode!=0 and b'Another installation' in result.stderr
+        assert not destination.exists()
+    finally:
+        kernel.ReleaseMutex(handle);kernel.CloseHandle(handle)
+    print('Concurrent installer rejected without creating a target.',flush=True)
+    print(run(install,env=install_env),flush=True)
+    assert (incomplete/'keep.txt').read_text()=='previous incomplete install: preserve'
+    assert sorted(p.name for p in incomplete.iterdir())==['keep.txt']
     print(run([PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',HERE/'verify_shortcuts.ps1',
                '-Destination',destination,'-ShortcutDirectory',shortcuts]),flush=True)
     python=destination/'runtime/python.exe'
@@ -87,8 +113,9 @@ print(mode,'installed menu startup passed; transport substituted')
     calibration=destination/'app/ble/local/taiko_ble_dual.json'
     calibration.parent.mkdir(parents=True,exist_ok=True)
     calibration.write_text('{"installation_test":"keep"}',encoding='utf-8')
-    print(run(install),flush=True)
+    print(run(install,env=install_env),flush=True)
     assert calibration.read_text(encoding='utf-8')=='{"installation_test":"keep"}'
+    assert not incomplete.with_name(incomplete.name+'-retry-3').exists()
     existing=folder/'unrelated existing folder'
     existing.mkdir()
     marker=existing/'keep.txt';marker.write_text('untouched')
@@ -104,6 +131,8 @@ print(mode,'installed menu startup passed; transport substituted')
             'privacy_audit':True,'unicode_space_path_install':True,'shortcuts_verified':True,
             'cloud_reparse_metadata_allowed':True,'linked_ancestor_install':True,
             'nested_junction_and_traversal_rejected':True,
+            'default_incomplete_install_recovered':True,'incomplete_folder_preserved':True,
+            'concurrent_installation_rejected':True,
             'ble_and_wifi_menu_smoke_with_substituted_transport':True,
             'reinstall_preserves_calibration':True,'unrelated_destination_preserved':True,
             'tampered_source_rejected_before_install':True,'test_folder':str(folder)}

@@ -13,6 +13,8 @@
   遊戲畫面使用替身傳輸，避免占用實際板子。
 - `verify_paths.ps1`：載入真正的路徑檢查函式，模擬雲端 ReparsePoint metadata，並以工作區內實際 junction
   驗證上層路徑可用、包內重導向與 manifest 越界被拒絕；不宣稱取代真正 OneDrive 裝置測試。
+- 安裝恢復測試將子程序的 LocalAppData 指向工作區，預建未完成安裝，驗證另選新資料夾且保留舊資料；
+  使用相同命名 mutex 的另一個程序，驗證同版安裝互斥。測試不寫入真正的使用者安裝目錄。
 
 從專案根目錄執行 `python ble/desktop/build_windows.py`；或用
 `--project C:/path/to/final_project/SwingDetection` 明確指定要打包的公開原始碼。

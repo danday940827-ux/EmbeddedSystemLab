@@ -5,7 +5,7 @@
 
 **[直接下載展示安裝包](https://github.com/danday940827-ux/EmbeddedSystemLab/raw/refs/heads/main/TaikoDemo-v1.3-Windows-x64.zip)**
 
-**OneDrive 安裝修正版：** 若舊包顯示 `Linked paths are not allowed during installation`，請重新下載並解壓至新資料夾；新版資料夾結尾為 `154812`。請勿只修改舊安裝腳本，以免檔案校驗失敗。
+**安裝重試修正版（160412）：** 已保留 OneDrive 相容性修正。若先前留下沒有完成標記的安裝資料夾，新版會保留它並另選新位置，不必刪除舊資料。安裝會顯示進度，請勿同時開兩個安裝視窗；若只要試玩，可直接雙擊最上層 `start_game.cmd`。
 
 1. 下載 `TaikoDemo-v1.3-Windows-x64.zip`，選「全部解壓縮」，不要直接在 ZIP 內執行。
 2. 進入解壓縮後的 `TaikoDemo-v1.3-win64-日期時間` 資料夾，雙擊 `INSTALL.cmd`。
