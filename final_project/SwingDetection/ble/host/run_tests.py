@@ -17,7 +17,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--upstream',action='store_true')
     args=parser.parse_args()
-    modules=['test_protocol','test_ble_game','test_chart_library']
+    modules=['test_protocol','test_ble_game','test_chart_library','test_private_practice']
     if args.upstream:
         modules+=['test_taiko_core','test_taiko_game','test_dual_board']
     folder=ROOT/'logs/tests'

@@ -1,5 +1,7 @@
 # SwingDetection v1.3 — BLE 雙手空中太鼓
 
+私人練習使用 `start_practice.cmd`，音樂／譜面放在忽略的 `ble/private_practice/`；正式入口與 Demo 匯出不會包含它們。操作與匯出方式見 [私人曲庫管理](ble/PRIVATE_PRACTICE.md)。
+
 **BLE 雙手是正式版採用的預設連線方式。** Wi-Fi 保留為獨立備用方案。
 BLE 正式程式、韌體、建置及診斷工具位於 `ble/`。
 請整份下載 repo，不要只複製啟動檔或單一 Python 程式。

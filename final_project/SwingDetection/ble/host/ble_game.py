@@ -15,7 +15,7 @@ sys.path.insert(0, str(UPSTREAM_GAME))
 
 import pygame
 import taiko_game as ui
-from chart_library import CHARTS, load_chart
+from chart_library import CHARTS, SONGS, PRIVATE, load_chart
 from board_events import Align, host_ms
 from ble_board import BLEBoardLink, DualBLEBoardLink
 
@@ -25,13 +25,15 @@ DUAL_CONFIG_PATH = ROOT/'local/taiko_ble_dual.json'
 DUAL_LOG_DIR = ROOT/'logs/dual_game'
 
 
-def load_ble_entries(directory):
+def load_ble_entries(directory, *, songs_root=None):
     # Current Peak V1 firmware accepts peaks >=80 ms apart. The older game's
     # 500 ms warning belongs to a previous detector, not this BLE firmware.
     entries=[]
     for path in sorted(directory.glob('*.tja')):
         try:
-            chart, warnings=load_chart(path)
+            if path.resolve().parent != directory.resolve():
+                raise ValueError('chart must stay inside the selected charts directory')
+            chart, warnings=load_chart(path,songs_root=songs_root)
             entries.append(ui.Entry(path,chart,warnings=warnings))
         except (ValueError, OSError) as exc:
             entries.append(ui.Entry(path,None,str(exc)))
@@ -159,7 +161,7 @@ def run(screen, game, *, auto_chart=None):
             if event.type==pygame.MOUSEBUTTONDOWN and event.button==1 and hasattr(scene,'on_click'):
                 scene=scene.on_click(event.pos)
         if auto_chart and not started and game.link.sample_clock_ready:
-            scene=ui.PlayScene(game,ui.read_chart(auto_chart))
+            scene=ui.PlayScene(game,load_chart(auto_chart,songs_root=game.library_songs)[0])
             started=True
         playing=isinstance(scene,ui.PlayScene)
         if playing and not isinstance(scene.session,FeedbackSession):
@@ -197,27 +199,45 @@ def main():
     parser.add_argument('--dual',action='store_true',help='Connect both hands using independent BLE links')
     parser.add_argument('--left-address',help='Left board address (with --dual)')
     parser.add_argument('--chart',type=Path,help='Start this chart once BLE clock sync is ready')
+    parser.add_argument('--practice',action='store_true',help='Use only the ignored local private practice library')
     args=parser.parse_args()
+    charts_dir=PRIVATE/'charts' if args.practice else CHARTS
+    songs_dir=PRIVATE/'songs' if args.practice else SONGS
+    if args.practice:
+        charts_dir.mkdir(parents=True,exist_ok=True)
+        songs_dir.mkdir(parents=True,exist_ok=True)
     if args.chart and not args.chart.is_file():
         parser.error('--chart file does not exist')
+    if args.chart:
+        if args.chart.resolve().parent != charts_dir.resolve() or args.chart.suffix.lower() != '.tja':
+            parser.error('--chart must be a .tja file in the selected library charts directory')
+        try:
+            load_chart(args.chart,songs_root=songs_dir)
+        except (ValueError,OSError) as exc:
+            parser.error(str(exc))
     if args.left_address and not args.dual:
         parser.error('--left-address requires --dual')
     if args.dual and args.address and args.left_address and args.address.casefold()==args.left_address.casefold():
         parser.error('Left and right BLE addresses must differ')
     config_path=DUAL_CONFIG_PATH if args.dual else CONFIG_PATH
     log_dir=DUAL_LOG_DIR if args.dual else LOG_DIR
+    if args.practice:
+        log_dir=PRIVATE/('logs/dual_game' if args.dual else 'logs/game')
     config_path.parent.mkdir(parents=True,exist_ok=True)
     config=load_ble_config(config_path,seed_path=CONFIG_PATH if args.dual else None)
     ui.init_audio()
     pygame.init()
     screen=pygame.display.set_mode(ui.SIZE)
-    pygame.display.set_caption('太鼓 Taiko v1.3 — BLE 雙手' if args.dual else '太鼓 Taiko v1.3 — BLE 右手')
+    caption='太鼓 Taiko v1.3 — BLE 雙手' if args.dual else '太鼓 Taiko v1.3 — BLE 右手'
+    pygame.display.set_caption(caption+(' — 私人練習' if args.practice else ''))
     pygame.key.stop_text_input()
     ui.font_path()
     link=DualBLEBoardLink(args.address,args.left_address) if args.dual else BLEBoardLink(args.address)
-    game=ui.Game(load_ble_entries(CHARTS),config,link,config_path=config_path,log_dir=log_dir)
+    game=ui.Game(load_ble_entries(charts_dir,songs_root=songs_dir),config,link,config_path=config_path,log_dir=log_dir)
+    game.library_songs=songs_dir
     game.performance.enabled=True
     game.performance.write('ble_session',payload={'transport':'BLE','hand':'dual' if args.dual else 'right',
+        'library':'private_practice' if args.practice else 'demo',
         'upstream_revision':'8745b084e3c65c95034bed719ced43d447dfcaf3',
         'config':ui.config_json(config),'audio':pygame.mixer.get_init(),'clock_model':'min-delay affine'})
     link.start()

@@ -246,7 +246,7 @@ class DualTests(unittest.TestCase):
 
 
 class FeedbackTests(unittest.TestCase):
-    def test_dual_entry_opens_draws_and_closes_with_the_editable_library(self):
+    def run_entry_smoke(self,practice,empty=False):
         import subprocess
         script='''
 import sys
@@ -257,17 +257,51 @@ sys.path.insert(0,str(root/'host'))
 import ble_game
 import pygame
 folder=Path(sys.argv[2])
-with patch.object(sys,'argv',['ble_game.py','--dual']), patch.object(ble_game,'DUAL_CONFIG_PATH',folder/'config.json'), patch.object(ble_game,'DUAL_LOG_DIR',folder/'logs'), patch.object(ble_game.DualBLEBoardLink,'start') as start, patch.object(ble_game.DualBLEBoardLink,'stop') as stop, patch.object(pygame.event,'get',side_effect=[[],[pygame.event.Event(pygame.QUIT)]]), patch.object(ble_game,'load_ble_entries',wraps=ble_game.load_ble_entries) as load:
+practice=sys.argv[3].startswith('private')
+empty=sys.argv[3]=='private-empty'
+private=folder/'private'
+ble_game.PRIVATE=private
+if practice and not empty:
+    (private/'charts').mkdir(parents=True)
+    (private/'charts/test.tja').write_text('TITLE:Private test'+chr(10)+'BPM:120'+chr(10)+'#START'+chr(10)+'1000,'+chr(10)+'#END',encoding='utf-8')
+argv=['ble_game.py','--dual']+(['--practice'] if practice else [])
+with patch.object(sys,'argv',argv), patch.object(ble_game,'DUAL_CONFIG_PATH',folder/'config.json'), patch.object(ble_game,'DUAL_LOG_DIR',folder/'logs'), patch.object(ble_game.DualBLEBoardLink,'start') as start, patch.object(ble_game.DualBLEBoardLink,'stop') as stop, patch.object(pygame.event,'get',side_effect=[[],[pygame.event.Event(pygame.QUIT)]]), patch.object(ble_game,'load_ble_entries',wraps=ble_game.load_ble_entries) as load, patch.object(ble_game.ui,'Game',wraps=ble_game.ui.Game) as construct:
     ble_game.main()
-load.assert_called_once_with(ble_game.CHARTS)
+load.assert_called_once_with(private/'charts' if practice else ble_game.CHARTS,songs_root=private/'songs' if practice else ble_game.SONGS)
+assert construct.call_args.kwargs['log_dir']==(private/'logs/dual_game' if practice else folder/'logs')
+entries=construct.call_args.args[0]
+if practice:
+    assert len(entries)==(0 if empty else 1)
+    if not empty:
+        assert entries[0].chart.title=='Private test'
 start.assert_called_once()
 stop.assert_called_once()
 assert pygame.display.get_surface() is None
 '''
         with tempfile.TemporaryDirectory() as directory:
-            result=subprocess.run([sys.executable,'-c',script,str(ble_game.ROOT),directory],
+            mode='private-empty' if practice and empty else ('private' if practice else 'demo')
+            result=subprocess.run([sys.executable,'-c',script,str(ble_game.ROOT),directory,mode],
                                   capture_output=True,text=True,errors='replace',timeout=45)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
+    def test_dual_entry_opens_draws_and_closes_with_the_editable_library(self):
+        self.run_entry_smoke(False)
+
+    def test_private_entry_uses_only_private_content_and_logs(self):
+        self.run_entry_smoke(True)
+
+    def test_empty_private_library_opens_before_any_song_is_selected(self):
+        self.run_entry_smoke(True,empty=True)
+
+    def test_demo_entry_refuses_a_chart_outside_the_official_library(self):
+        import contextlib
+        import io
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'private.tja'
+            path.write_text('TITLE:Private\nBPM:120\n#START\n1000,\n#END',encoding='utf-8')
+            with patch.object(sys,'argv',['ble_game.py','--dual','--chart',str(path)]),contextlib.redirect_stderr(io.StringIO()),self.assertRaises(SystemExit) as error:
+                ble_game.main()
+            self.assertEqual(error.exception.code,2)
 
     def test_bad_music_path_is_visible_as_a_selection_error(self):
         with tempfile.TemporaryDirectory() as directory:

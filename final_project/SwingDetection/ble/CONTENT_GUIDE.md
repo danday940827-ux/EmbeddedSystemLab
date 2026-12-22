@@ -1,5 +1,7 @@
 # 譜面與音樂管理
 
+私人練習請用 `private_practice/charts/`、`private_practice/songs/` 及根目錄 `start_practice.cmd`，不要放入正式曲庫。詳見 [私人曲庫管理](PRIVATE_PRACTICE.md)。
+
 BLE 正式遊戲從 `ble/charts/` 讀取譜面，音樂放在 `ble/songs/`。
 `ble/upstream_game/` 是固定版本的遊戲核心與來源快照，不作日常製譜編輯。
 Wi-Fi 備用遊戲仍讀取 `host/charts/`，與 BLE 曲庫分開。
