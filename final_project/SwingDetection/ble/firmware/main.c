@@ -1,7 +1,7 @@
 /* BLE experiment v0.1. Separate entry point; stable Wi-Fi main is untouched. */
 #include "main.h"
 #include "swing_stream.h"
-#include "stm32l475e_iot01_accelero.h"
+#include "imu_startup.h"
 #include "hci.h"
 #include "hci_le.h"
 #include "hci_tl.h"
@@ -139,7 +139,7 @@ int main(void) {
   hDiscoUart.Init.Mode=UART_MODE_TX_RX;hDiscoUart.Init.HwFlowCtl=UART_HWCONTROL_NONE;
   hDiscoUart.Init.OverSampling=UART_OVERSAMPLING_16;
   BSP_COM_Init(COM1,&hDiscoUart);BSP_LED_Init(LED2);
-  printf("\r\nEXPERIMENTAL BLE v0.1.2 " NAME "\r\n");
+  printf("\r\nBLE v0.1.3 " NAME "\r\n");
   printf("BOOT_RESET,1,%u,csr=0x%08lx,optr=0x%08lx,BOR=%u,PIN=%u,SFT=%u,IWDG=%u,WWDG=%u,LOWPOWER=%u,OPTION=%u,FIREWALL=%u\r\n",
     HAND,(unsigned long)boot_reset_csr,(unsigned long)boot_flash_optr,
     (unsigned)((boot_reset_csr&RCC_CSR_BORRSTF)!=0),(unsigned)((boot_reset_csr&RCC_CSR_PINRSTF)!=0),
@@ -150,8 +150,12 @@ int main(void) {
   /* BLE can be temporarily unavailable during USB/power startup. Retry instead
      of remaining forever in the former failure-only HAL_Delay loop. */
   while(!ble_init()) { printf("BLE INIT RETRY in 500ms\r\n");HAL_Delay(500); }
-  if(BSP_ACCELERO_Init()!=ACCELERO_OK || !SwingStream_Init()) {
-    printf("IMU FAILED\r\n");while(1) { HAL_Delay(1000); }
+  if(!IMU_Startup_Init(HAND)) {
+    while(1) {
+      printf("IMU_STOPPED,hand=%u,attempts=%u,tick=%lu; power-cycle and retain logs\r\n",
+        HAND,IMU_STARTUP_MAX_ATTEMPTS,(unsigned long)HAL_GetTick());
+      HAL_Delay(5000);
+    }
   }
   printf("BLE READY 104Hz PEAK_V1; waiting for central\r\n");
   for(;;) {
@@ -190,7 +194,7 @@ int main(void) {
       }
       uint8_t p[20];uint32_t epoch,tick,ms;int ready=SwingStream_GetClock(&epoch,&tick,&ms);
       if(boot_info_pending) {
-        packet(p,4,0,boot_reset_csr,boot_flash_optr,ble_initializations,0x00000102U);
+        packet(p,4,0,boot_reset_csr,boot_flash_optr,ble_initializations,0x00000103U);
         if(aci_gatt_update_char_value(service,tx_char,0,20,p)==0) boot_info_pending=0;
         else send_failures++;
       } else if(count) {

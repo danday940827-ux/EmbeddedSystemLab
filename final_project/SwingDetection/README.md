@@ -1,5 +1,7 @@
 # SwingDetection v1.3 — BLE 雙手空中太鼓
 
+正式 BLE 入口已使用展示介面，保留完整校正與計時操作；畫面範圍與維持不變的功能見 [展示介面說明](ble/DEMO_INTERFACE.md)。
+
 私人練習使用 `start_practice.cmd`，音樂／譜面放在忽略的 `ble/private_practice/`；正式入口與 Demo 匯出不會包含它們。操作與匯出方式見 [私人曲庫管理](ble/PRIVATE_PRACTICE.md)。
 
 **BLE 雙手是正式版採用的預設連線方式。** Wi-Fi 保留為獨立備用方案。
@@ -72,8 +74,10 @@ Refresh 並記下這塊板子的 ST-LINK Serial Number。用自己的序號替�
 ## 5. 啟動、確認及校正
 
 開啟電腦藍牙，讓兩板供電，每個手別只開一塊板；先關閉其他遊戲／BLE probe 接收器。
-目前建議沿用測試較穩定的外部 USB 供電配置，揮動時避免拉扯接頭、接觸 RESET 或金屬接點。
-右手同線改外部供電後測試穩定，但尚未證實先前重置的唯一原因。
+**展示建議使用外部 USB 供電**（USB 充電器／行動電源），揮動時避免拉扯接頭、接觸 RESET 或金屬接點。
+本輪右手同線改外部供電、左手維持電腦供電，已連玩三首困難版正常，其中一首 105 全良。
+電腦 ST-LINK USB 接法仍曾發生右手 PIN 重啟，根因尚未確定；正式展示前請用當天完整配置試跑。
+目前可作為展示候選版，實測範圍與現場準備見 [展示準備](ble/DEMO_PREPARATION.md)。
 
 ```powershell
 ./start_game.cmd

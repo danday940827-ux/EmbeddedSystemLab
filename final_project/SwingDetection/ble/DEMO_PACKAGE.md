@@ -15,6 +15,9 @@ python -m venv ble/.venv
 開啟電腦藍牙、供電給兩塊 BLE 板，確認兩手連線／對時後按 C 校正，
 Esc 回選曲，Enter 開始。新電腦需自己的校正；Wi-Fi 校正不會代替 BLE 校正。
 
+展示建議使用外部 USB 供電（充電器／行動電源），並固定線材、避免拉扯接頭。
+現場試跑與已知限制見執行包內的 `ble/DEMO_PREPARATION.md`。
+
 Wi-Fi 備用需要板子已有 Wi-Fi 韌體、網路／IP 與防火牆設定正確，另安裝：
 
 ```powershell
