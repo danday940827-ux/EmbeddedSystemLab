@@ -2,6 +2,8 @@
 
 正式入口已套用選曲與結算展示介面，詳見 [DEMO_INTERFACE.md](DEMO_INTERFACE.md)；校正功能保留。
 
+感測器開機階段紀錄、三次有限重試及還原方式見 [IMU_STARTUP.md](IMU_STARTUP.md)。
+
 私人練習入口為專案根目錄 `start_practice.cmd`；隔離與匯出見 [PRIVATE_PRACTICE.md](PRIVATE_PRACTICE.md)。
 
 v1.3 預設使用 BLE 雙手。完整[安裝、左右手燒錄、啟動與 Wi-Fi 回退](../README.md)。

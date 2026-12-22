@@ -33,7 +33,7 @@ def main():
                 FW/'Drivers/CMSIS/Include', FW/'Drivers/CMSIS/Device/ST/STM32L4xx/Include',
                 FW/'Drivers/STM32L4xx_HAL_Driver/Inc', FW/'Drivers/BSP/B-L475E-IOT01',
                 vendor/'includes', vendor/'utils', vendor/'hci/hci_tl_patterns/Basic']
-    sources = [ROOT/'firmware/main.c', ROOT/'firmware/ble_bus.c',
+    sources = [ROOT/'firmware/main.c', ROOT/'firmware/ble_bus.c', ROOT/'firmware/imu_startup.c',
                IDE/'Application/User/swing_stream.c', IDE/'Application/User/syscalls.c',
                IDE/'Application/User/sysmem.c', APP/'Src/system_stm32l4xx.c',
                IDE/'Application/Startup/startup_stm32l475vgtx.s',
