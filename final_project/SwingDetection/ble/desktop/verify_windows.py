@@ -25,14 +25,20 @@ def main():
     testroot=BLE/'build/windows/validation'
     testroot.mkdir(parents=True,exist_ok=True)
     folder=Path(tempfile.mkdtemp(prefix='展示 解壓 ',dir=testroot))
+    contents=folder/'cloud content'
+    contents.mkdir()
     forbidden={'private_practice','logs','local','recordings','taiko_logs','build','.venv','__pycache__'}
     with zipfile.ZipFile(archive) as package:
         names=package.namelist()
         assert all(not (set(Path(name).parts)&forbidden) for name in names)
         assert all(not name.endswith(('.bin','.elf','.hex','.csv','.jsonl')) for name in names)
         assert all((folder/name).resolve().is_relative_to(folder.resolve()) for name in names)
-        package.extractall(folder)
-    source=next(folder.iterdir())
+        package.extractall(contents)
+    source=next(contents.iterdir())
+    alias=folder/'OneDrive desktop alias'
+    print(run([PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',HERE/'verify_paths.ps1',
+               '-Installer',source/'install.ps1','-TestRoot',folder,'-Source',contents,'-Alias',alias]),flush=True)
+    source=alias/source.name
     destination=folder/'安裝位置 with spaces'
     shortcuts=folder/'桌面 捷徑'
     install=[PS,'-NoProfile','-ExecutionPolicy','Bypass','-File',source/'install.ps1',
@@ -96,6 +102,8 @@ print(mode,'installed menu startup passed; transport substituted')
     assert result.returncode!=0 and not rejected.exists()
     report={'zip':str(archive),'sha256':hashlib.sha256(archive.read_bytes()).hexdigest(),
             'privacy_audit':True,'unicode_space_path_install':True,'shortcuts_verified':True,
+            'cloud_reparse_metadata_allowed':True,'linked_ancestor_install':True,
+            'nested_junction_and_traversal_rejected':True,
             'ble_and_wifi_menu_smoke_with_substituted_transport':True,
             'reinstall_preserves_calibration':True,'unrelated_destination_preserved':True,
             'tampered_source_rejected_before_install':True,'test_folder':str(folder)}
