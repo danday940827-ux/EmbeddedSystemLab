@@ -1,0 +1,72 @@
+param([string]$Destination='', [switch]$NoShortcuts, [string]$ShortcutDirectory='')
+$ErrorActionPreference='Stop'
+function FileDigest([string]$path){
+  $stream=[IO.File]::OpenRead($path)
+  $algorithm=[Security.Cryptography.SHA256]::Create()
+  try {return ([BitConverter]::ToString($algorithm.ComputeHash($stream))).Replace('-','')}
+  finally {$algorithm.Dispose();$stream.Dispose()}
+}
+if(-not [Environment]::Is64BitOperatingSystem){throw 'Windows x64 is required'}
+$source=[IO.Path]::GetFullPath($PSScriptRoot)
+$package=Get-Content -LiteralPath (Join-Path $source 'package.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+$manifest=Get-Content -LiteralPath (Join-Path $source 'manifest.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+if(-not $Destination){$Destination=Join-Path $env:LOCALAPPDATA ("TaikoDemo/"+$package.package_id)}
+$target=[IO.Path]::GetFullPath($Destination)
+if($target -eq $source -or $target.StartsWith($source+[IO.Path]::DirectorySeparatorChar)){throw 'Choose an installation folder outside the extracted source'}
+function CheckedPath([string]$root,[string]$relative){
+  $path=[IO.Path]::GetFullPath((Join-Path $root $relative))
+  if(-not $path.StartsWith($root+[IO.Path]::DirectorySeparatorChar,[StringComparison]::OrdinalIgnoreCase)){throw 'Manifest path escapes package root'}
+  $current=$path
+  while($current){
+    if(Test-Path -LiteralPath $current){
+      if((Get-Item -LiteralPath $current -Force).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Linked paths are not allowed during installation'}
+    }
+    $parent=Split-Path -Path $current -Parent
+    if($parent -eq $current){break}; $current=$parent
+  }
+  return $path
+}
+# Validate all immutable source files before creating the installation folder.
+foreach($entry in $manifest.PSObject.Properties){
+  $path=CheckedPath $source $entry.Name
+  if((FileDigest $path) -ne $entry.Value){throw "Package checksum mismatch: $($entry.Name)"}
+}
+if(Test-Path -LiteralPath $target){
+  $marker=Join-Path $target 'installed.json'
+  if(-not(Test-Path -LiteralPath $marker)){throw 'Destination exists without an installation marker; choose another folder'}
+  $saved=Get-Content -LiteralPath $marker -Raw -Encoding UTF8 | ConvertFrom-Json
+  if($saved.package_id -ne $package.package_id){throw 'Different package already exists; choose another folder'}
+  foreach($entry in $manifest.PSObject.Properties){
+    $path=CheckedPath $target $entry.Name
+    if((FileDigest $path) -ne $entry.Value){throw 'Existing installation differs; choose another folder (no files overwritten)'}
+  }
+  Write-Output 'Existing identical installation retained, including calibration and logs.'
+} else {
+  [IO.Directory]::CreateDirectory($target) | Out-Null
+  foreach($entry in $manifest.PSObject.Properties){
+    $from=CheckedPath $source $entry.Name
+    $to=CheckedPath $target $entry.Name
+    [IO.Directory]::CreateDirectory((Split-Path -Path $to -Parent)) | Out-Null
+    Copy-Item -LiteralPath $from -Destination $to
+    if((FileDigest $to) -ne $entry.Value){throw 'Installed file verification failed'}
+  }
+  Copy-Item -LiteralPath (Join-Path $source 'manifest.json') -Destination (Join-Path $target 'manifest.json')
+  @{package_id=$package.package_id;utc=[DateTime]::UtcNow.ToString('o')} | ConvertTo-Json |
+    Set-Content -LiteralPath (Join-Path $target 'installed.json') -Encoding UTF8
+}
+if(-not $NoShortcuts){
+  $shell=New-Object -ComObject WScript.Shell
+  $desktop=if($ShortcutDirectory){[IO.Path]::GetFullPath($ShortcutDirectory)}else{[Environment]::GetFolderPath('Desktop')}
+  [IO.Directory]::CreateDirectory($desktop) | Out-Null
+  foreach($item in @(@('Taiko Demo BLE','launch.py',''),@('Taiko Demo WiFi','launch.py',' --wifi'))){
+    $linkPath=Join-Path $desktop ($item[0]+' '+$package.package_id+'.lnk')
+    if(Test-Path -LiteralPath $linkPath){Write-Output "Shortcut exists, retained: $linkPath";continue}
+    $link=$shell.CreateShortcut($linkPath)
+    $link.TargetPath=Join-Path $target 'runtime\python.exe'
+    $link.Arguments='-X utf8 -B "'+(Join-Path $target $item[1])+'"'+$item[2]
+    $link.WorkingDirectory=$target
+    $link.Save()
+  }
+}
+Write-Output "Installed and verified: $target"
+Write-Output 'Launch start_game.cmd (BLE). On a new PC use C and V to calibrate.'

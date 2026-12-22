@@ -1,5 +1,7 @@
 # BLE 雙手太鼓 — 正式連線實作
 
+另一台 Windows 電腦的離線安裝方式見 [WINDOWS_INSTALLER.md](WINDOWS_INSTALLER.md)，不需重新燒錄 BLE 板。
+
 正式入口已套用選曲與結算展示介面，詳見 [DEMO_INTERFACE.md](DEMO_INTERFACE.md)；校正功能保留。
 
 感測器開機階段紀錄、三次有限重試及還原方式見 [IMU_STARTUP.md](IMU_STARTUP.md)。
