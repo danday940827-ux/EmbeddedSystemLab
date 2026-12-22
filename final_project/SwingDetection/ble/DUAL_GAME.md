@@ -1,6 +1,6 @@
-# 雙手 BLE 太鼓遊戲（實驗中）
+# 雙手 BLE 太鼓遊戲
 
-2026-12-19。`experiment/ble-direct` 的 v0.3 實驗；不覆寫穩定 Wi-Fi 版本。
+v1.3 正式採用 BLE 雙手；Wi-Fi 備用入口獨立保留。以下實玩數據為 2026-12-19 的驗證紀錄。
 
 後續已更新兩板 BLE 韌體 v0.1.1，補上初始化重試／失效連線恢復，見
 [失聯恢復筆記](RECOVERY_NOTES.md)。
@@ -8,7 +8,7 @@
 ## 啟動與校正
 
 ```powershell
-cd SwingDetection/experiments/ble
+cd SwingDetection/ble
 .\.venv\Scripts\python.exe -m pip install -r host/requirements.txt
 .\start_game_ble_dual.cmd
 ```

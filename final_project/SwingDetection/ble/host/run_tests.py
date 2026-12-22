@@ -8,7 +8,7 @@ import sys
 import unittest
 
 ROOT=Path(__file__).resolve().parents[1]
-sys.path.insert(0,str(ROOT.parents[1]/'host'))
+sys.path.insert(0,str(ROOT.parent/'host'))
 sys.path.insert(0,str(ROOT/'host'))
 sys.path.insert(0,str(ROOT/'upstream_game'))
 
@@ -17,7 +17,7 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--upstream',action='store_true')
     args=parser.parse_args()
-    modules=['test_protocol','test_ble_game']
+    modules=['test_protocol','test_ble_game','test_chart_library']
     if args.upstream:
         modules+=['test_taiko_core','test_taiko_game','test_dual_board']
     folder=ROOT/'logs/tests'

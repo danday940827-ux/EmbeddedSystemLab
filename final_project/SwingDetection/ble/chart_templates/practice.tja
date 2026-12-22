@@ -1,0 +1,13 @@
+TITLE:我的練習曲
+BPM:120
+OFFSET:-2.0
+WAVE:
+
+// Four beats per measure. 0=rest, 1=DON, 2=KA.
+// Copy into ../charts/ with a new filename to show it in the game.
+#START
+1000,
+2020,
+1212,
+11221122,
+#END

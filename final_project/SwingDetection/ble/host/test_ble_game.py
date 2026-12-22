@@ -224,8 +224,8 @@ class DualTests(unittest.TestCase):
 
     def test_upstream_runtime_and_difficulties_are_loaded(self):
         self.assertEqual(Path(ble_game.ui.__file__).resolve().parent,ble_game.UPSTREAM_GAME)
-        hard=ble_game.ui.read_chart(ble_game.ui.CHARTS/'ninja2_hard.tja')
-        extreme=ble_game.ui.read_chart(ble_game.ui.CHARTS/'ninja2_max.tja')
+        hard=ble_game.ui.read_chart(ble_game.CHARTS/'ninja2_hard.tja')
+        extreme=ble_game.ui.read_chart(ble_game.CHARTS/'ninja2_max.tja')
         self.assertEqual((len(hard.notes),len(extreme.notes)),(105,140))
         self.assertEqual(min(b.t_ms-a.t_ms for a,b in zip(hard.notes,hard.notes[1:])),250)
         self.assertEqual(min(b.t_ms-a.t_ms for a,b in zip(extreme.notes,extreme.notes[1:])),125)
@@ -233,8 +233,8 @@ class DualTests(unittest.TestCase):
         self.assertTrue(extreme.wave.is_file())
 
     def test_ble_chart_warnings_use_current_firmware_spacing(self):
-        entries=ble_game.load_ble_entries(ble_game.ui.CHARTS)
-        self.assertEqual(len(entries),4)
+        entries=ble_game.load_ble_entries(ble_game.CHARTS)
+        self.assertGreaterEqual(len(entries),4)
         self.assertTrue(all(entry.chart is not None and not entry.warnings for entry in entries))
 
     def test_pinned_upstream_files_match_the_manifest(self):
@@ -246,6 +246,38 @@ class DualTests(unittest.TestCase):
 
 
 class FeedbackTests(unittest.TestCase):
+    def test_dual_entry_opens_draws_and_closes_with_the_editable_library(self):
+        import subprocess
+        script='''
+import sys
+from pathlib import Path
+from unittest.mock import patch
+root=Path(sys.argv[1])
+sys.path.insert(0,str(root/'host'))
+import ble_game
+import pygame
+folder=Path(sys.argv[2])
+with patch.object(sys,'argv',['ble_game.py','--dual']), patch.object(ble_game,'DUAL_CONFIG_PATH',folder/'config.json'), patch.object(ble_game,'DUAL_LOG_DIR',folder/'logs'), patch.object(ble_game.DualBLEBoardLink,'start') as start, patch.object(ble_game.DualBLEBoardLink,'stop') as stop, patch.object(pygame.event,'get',side_effect=[[],[pygame.event.Event(pygame.QUIT)]]), patch.object(ble_game,'load_ble_entries',wraps=ble_game.load_ble_entries) as load:
+    ble_game.main()
+load.assert_called_once_with(ble_game.CHARTS)
+start.assert_called_once()
+stop.assert_called_once()
+assert pygame.display.get_surface() is None
+'''
+        with tempfile.TemporaryDirectory() as directory:
+            result=subprocess.run([sys.executable,'-c',script,str(ble_game.ROOT),directory],
+                                  capture_output=True,text=True,errors='replace',timeout=45)
+            self.assertEqual(result.returncode,0,result.stdout+result.stderr)
+
+    def test_bad_music_path_is_visible_as_a_selection_error(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'bad.tja'
+            path.write_text('TITLE:Missing music\nBPM:120\nWAVE:no.ogg\n#START\n1000,\n#END',encoding='utf-8')
+            entries=ble_game.load_ble_entries(path.parent)
+            self.assertEqual(len(entries),1)
+            self.assertIsNone(entries[0].chart)
+            self.assertIn('WAVE file not found',entries[0].error)
+
     def test_feedback_uses_original_receipt_timestamp(self):
         with tempfile.TemporaryDirectory() as directory:
             link=BLEBoardLink()
