@@ -1,24 +1,15 @@
-> v1.3 正式採用 BLE 雙手；`experiments/ble` 為沿用的實作目錄名稱。以下實驗版本內容屬歷史紀錄。 完整[安裝、燒錄與啟動指南](../../README.md)。
+# BLE 雙手太鼓 — 正式連線實作
 
-> v1.3 已將 BLE 雙手設為預設入口；此目錄沿用歷史位置。請先看 [v1.3 指南](../../docs/current/V1_3_RELEASE.md)，以下為實作及實驗歷史。
+v1.3 預設使用 BLE 雙手。完整[安裝、左右手燒錄、啟動與 Wi-Fi 回退](../README.md)。
+本目錄包含 BLE 韌體、接收器、建置、獨立校正與診斷工具；Wi-Fi 備用入口為專案根目錄 `start_game_wifi.cmd`。
 
-# BLE 直連實驗 v0.3：雙手遊戲與新難度（實驗中）
+從本目錄執行 `start_game_ble_dual.cmd`，或從專案根目錄執行 `start_game.cmd`。
+以下保留先前實驗及重置調查的驗證歷史，不代表所有問題已根除。
 
-2026-12-19。分支 `experiment/ble-direct`。已接入右手及雙手太鼓遊戲；
-雙手困難版已完成使用者實玩，左右事件、校正、日誌分開。
-線上 repo 的困難／極限譜面、百萬分制及亂序揮擊判定修正，以固定版本
-`8745b08` 隔離在 `upstream_game/`，**既有 Wi-Fi main、CubeIDE 組態、遊戲入口、
-校正檔與依賴不修改**。雙手操作與本次驗證見 [DUAL_GAME.md](DUAL_GAME.md)。
+## 正式曲庫與展示準備
 
-```powershell
-.\start_game_ble_dual.cmd
-```
-
-右手入口仍為 `start_game_ble.cmd`。單手／雙手的 BLE 校正也互不覆寫。
-
-調查自動重啟時，兩板另已更新至 BLE 診斷韌體 v0.1.2；開機原因與 UART／BLE
-收集工具見 [重置來源紀錄](RESET_DIAGNOSTICS.md)。目前已區分「MCU NRST 重啟」與
-「MCU 未重啟的 BLE 逾時」，仍在追查具體觸發因素。
+譜面 `charts/`、音樂 `songs/`、製譜範本 `chart_templates/`；編輯與驗證見 [CONTENT_GUIDE.md](CONTENT_GUIDE.md)。
+Demo 封版前確認見 [DEMO_PREPARATION.md](DEMO_PREPARATION.md)。
 
 ## v0.1 單板接收實驗的歷史驗證
 
@@ -43,7 +34,7 @@
 
 ## 使用
 
-在 `SwingDetection/experiments/ble` 內執行：
+在 `SwingDetection/ble` 內執行：
 
 ```powershell
 python -m venv .venv
@@ -97,7 +88,7 @@ BLE firmware 不需要 Wi-Fi SSID／密碼，也不初始化 Wi-Fi 模組。
 ```
 
 腳本依 ST-LINK SN 指定板子，核對備份 metadata 的 SN 及 SHA256；不操作另一塊板。
-`Restore` 路徑已準備，尚未實際執行還原；目前左右手板都跑 BLE 實驗韌體。
+`Restore` 路徑已準備，尚未實際執行還原；目前左右手板都跑 BLE 韌體。
 左手另有自己的完整備份，還原指令見 DUAL_GAME.md。
 
 ## 傳輸與時鐘

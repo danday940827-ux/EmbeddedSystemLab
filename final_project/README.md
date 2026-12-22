@@ -1,6 +1,6 @@
 # Final Project v1.3：BLE 雙手空中太鼓
 
-BLE 雙手為正式版採用方式；Wi-Fi 保留獨立備用入口。請依 [v1.3 安裝、左右燒錄、啟動及 Wi-Fi 回退](SwingDetection/README.md) 操作。`experiments/ble` 為沿用的實作目錄名稱。以下有日期段落是歷史紀錄。
+BLE 雙手為正式版採用方式；Wi-Fi 保留獨立備用入口。請依 [v1.3 安裝、左右燒錄、啟動及 Wi-Fi 回退](SwingDetection/README.md) 操作。BLE 正式實作位於 `SwingDetection/ble/`。以下有日期段落是歷史紀錄。
 
 **2026-12-17 展示韌體 1.2-demo.1：** 新增 Demo_Left／Demo_Right、保留原開發版，共用接收器支援 DEV／DEMO 標籤；遊戲核心不變。兩板已完成燒錄、事件與同步檢查。展示筆電先看 [更新、網路設定與啟動步驟](SwingDetection/docs/current/LAPTOP_HANDOFF.md)，版別與驗證見 [展示韌體指南](SwingDetection/docs/current/DEMO_FIRMWARE.md)。尚未完成現場長測。
 

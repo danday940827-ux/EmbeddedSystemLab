@@ -1,4 +1,4 @@
-"""Single/dual BLE Taiko experiment; pinned upstream game, stable Wi-Fi untouched."""
+"""Single/dual BLE Taiko game; pinned upstream game, stable Wi-Fi untouched."""
 import argparse
 import dataclasses
 import json
@@ -8,13 +8,14 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-STABLE_HOST = ROOT.parents[1] / 'host'
+STABLE_HOST = ROOT.parent / 'host'
 sys.path.insert(0, str(STABLE_HOST))
 UPSTREAM_GAME = ROOT/'upstream_game'
 sys.path.insert(0, str(UPSTREAM_GAME))
 
 import pygame
 import taiko_game as ui
+from chart_library import CHARTS, load_chart
 from board_events import Align, host_ms
 from ble_board import BLEBoardLink, DualBLEBoardLink
 
@@ -30,9 +31,9 @@ def load_ble_entries(directory):
     entries=[]
     for path in sorted(directory.glob('*.tja')):
         try:
-            chart=ui.read_chart(path)
-            entries.append(ui.Entry(path,chart,warnings=tuple(ui.chart_warnings(chart,min_gap_ms=80))))
-        except ValueError as exc:
+            chart, warnings=load_chart(path)
+            entries.append(ui.Entry(path,chart,warnings=warnings))
+        except (ValueError, OSError) as exc:
             entries.append(ui.Entry(path,None,str(exc)))
     return entries
 
@@ -214,7 +215,7 @@ def main():
     pygame.key.stop_text_input()
     ui.font_path()
     link=DualBLEBoardLink(args.address,args.left_address) if args.dual else BLEBoardLink(args.address)
-    game=ui.Game(load_ble_entries(ui.CHARTS),config,link,config_path=config_path,log_dir=log_dir)
+    game=ui.Game(load_ble_entries(CHARTS),config,link,config_path=config_path,log_dir=log_dir)
     game.performance.enabled=True
     game.performance.write('ble_session',payload={'transport':'BLE','hand':'dual' if args.dual else 'right',
         'upstream_revision':'8745b084e3c65c95034bed719ced43d447dfcaf3',

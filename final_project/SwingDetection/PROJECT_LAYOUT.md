@@ -1,3 +1,7 @@
+> BLE 曲庫管理：`ble/charts/`、`ble/songs/`、`ble/chart_templates/`；工具 `ble/host/check_charts.py`。固定來源快照 `ble/upstream_game/` 不作日常製譜編輯。
+
+> v1.3：正式 BLE 實作位於 `ble/`；根目錄 `start_game.cmd` 啟動 BLE 雙手，`start_game_wifi.cmd` 啟動 Wi-Fi 備用。安裝及燒錄見 [README](README.md)。
+
 # 檔案用途與版本對照
 
 目前更新：2026-12-16 **v1.2 / 104 Hz / TAIKO_PEAK_V1 / 正反峰比 1.0**，仍預設 RECEIVE，另可選新版 BOARD_CLOCK 同步。資料夾整理保留 CubeIDE 專案、Python 匯入與資料位置；雙手、熱點與連線恢復詳見 [v1.2紀錄](docs/current/V1_2_RELEASE.md)。

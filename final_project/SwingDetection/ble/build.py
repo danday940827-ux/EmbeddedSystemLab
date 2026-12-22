@@ -1,4 +1,4 @@
-"""Build standalone experimental BLE firmware; never modifies IDE outputs or flashes.
+"""Build standalone BLE firmware; never modifies IDE outputs or flashes.
 
 Usage: python build.py [--hand right|left] [--gcc /path/to/arm-none-eabi-gcc]
 """
@@ -9,7 +9,7 @@ import shutil
 import subprocess
 
 ROOT = Path(__file__).resolve().parent
-SWING = ROOT.parents[1]
+SWING = ROOT.parent
 FW = SWING / 'firmware'
 APP = FW / 'Projects/B-L475E-IOT01A/Applications/WiFi/WiFi_Client_Server'
 IDE = APP / 'STM32CubeIDE'
@@ -69,7 +69,7 @@ def main():
     suffix = '.exe' if gcc.suffix == '.exe' else ''
     subprocess.run([str(gcc.with_name('arm-none-eabi-objcopy'+suffix)), '-O','ihex',str(elf),str(out/'SwingBLE.hex')],check=True)
     subprocess.run([str(gcc.with_name('arm-none-eabi-size'+suffix)),str(elf)],check=True)
-    print(f'EXPERIMENTAL {args.hand}: {elf}; no board flashed')
+    print(f'BLE {args.hand}: {elf}; no board flashed')
 
 
 if __name__ == '__main__':

@@ -1,7 +1,7 @@
 # SwingDetection v1.3 — BLE 雙手空中太鼓
 
 **BLE 雙手是正式版採用的預設連線方式。** Wi-Fi 保留為獨立備用方案。
-BLE 實作仍放在 `experiments/ble/`，這是沿用的目錄名稱，不代表需要另找實驗分支。
+BLE 正式程式、韌體、建置及診斷工具位於 `ble/`。
 請整份下載 repo，不要只複製啟動檔或單一 Python 程式。
 
 ## 1. 準備與下載
@@ -9,7 +9,7 @@ BLE 實作仍放在 `experiments/ble/`，這是沿用的目錄名稱，不代表
 本指南以 Windows 11、Python 3.11、STM32CubeIDE 2.2.0、STM32CubeProgrammer、
 兩塊 B-L475E-IOT01A（左／右手）及電腦藍牙為基準。燒錄用 USB 線必須支援資料傳輸。
 CubeIDE 提供 ARM GCC；CubeProgrammer 提供 ST-LINK 驅動與燒錄 CLI。
-以下安裝命令在 PowerShell 執行；燒錄腳本預設在 `C:ST` 尋找 CubeProgrammer。
+以下安裝命令在 PowerShell 執行；燒錄腳本預設在 `C:/ST` 尋找 CubeProgrammer。
 
 ```powershell
 git clone https://github.com/danday940827-ux/EmbeddedSystemLab.git
@@ -22,11 +22,13 @@ cd final_project/SwingDetection
 已下載者在 repo 根目錄執行 `git pull --ff-only`，再進入上述 SwingDetection 目錄。
 本指南的相對路徑皆以此目錄為起點。已安裝 Python 時，可用 `python --version` 確認版本。
 
+已有舊版 `experiments/ble` 的同學，先依 [目錄遷移指南](ble/MIGRATION.md) 搬移個人校正、紀錄與備份；不要刪除舊資料。
+
 ## 2. 安裝 BLE 遊戲環境
 
 ```powershell
-python -m venv experiments/ble/.venv
-.experimentsle.venvScriptspython.exe -m pip install -r experiments/ble/host/requirements.txt
+python -m venv ble/.venv
+./ble/.venv/Scripts/python.exe -m pip install -r ble/host/requirements.txt
 ```
 
 不需啟用虛擬環境；啟動檔會使用這個環境。BLE 不需設定 Wi-Fi SSID、密碼、IP 或 TCP 防火牆。
@@ -34,12 +36,12 @@ python -m venv experiments/ble/.venv
 ## 3. 分別建置左右手韌體
 
 ```powershell
-python experiments/ble/build.py --hand right
-python experiments/ble/build.py --hand left
+python ble/build.py --hand right
+python ble/build.py --hand left
 ```
 
-產物分別為 `experiments/ble/build/right/SwingBLE.elf`、
-`experiments/ble/build/left/SwingBLE.elf`，並附 `.hex`。建置不會自動燒錄。
+產物分別為 `ble/build/right/SwingBLE.elf`、
+`ble/build/left/SwingBLE.elf`，並附 `.hex`。建置不會自動燒錄。
 找不到工具鏈時，在每條命令加 `--gcc "C:/實際安裝路徑/arm-none-eabi-gcc.exe"`。
 BLE 不使用 CubeIDE 的 Wi-Fi `Debug`／`Demo` ELF；請勿燒錯。
 
@@ -50,17 +52,17 @@ Refresh 並記下這塊板子的 ST-LINK Serial Number。用自己的序號替�
 關閉 CubeProgrammer 連線，讓腳本能使用 ST-LINK，再執行：
 
 ```powershell
-.experimentsleoard.ps1 -Action Flash -Hand right -Serial "你的右手STLINK序號"
+./ble/board.ps1 -Action Flash -Hand right -Serial "你的右手STLINK序號"
 ```
 
 換成只接左手板，確認它自己的序號後執行：
 
 ```powershell
-.experimentsleoard.ps1 -Action Flash -Hand left -Serial "你的左手STLINK序號"
+./ble/board.ps1 -Action Flash -Hand left -Serial "你的左手STLINK序號"
 ```
 
 若 PowerShell 阻擋腳本，可僅對這次執行使用
-`powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\experiments\ble\board.ps1 -Action Flash -Hand right -Serial "你的右手STLINK序號"`，左手改成 left 及自己的序號。
+`powershell.exe -NoProfile -ExecutionPolicy Bypass -File ./ble/board.ps1 -Action Flash -Hand right -Serial "你的右手STLINK序號"`，左手改成 left 及自己的序號。
 確認輸出 `Flash verified`。腳本首次燒錄前會備份原板完整 Flash，驗證序號與 SHA256，
 備份不完整會停止燒錄；備份保存在各手 `build/`，請另行妥善保存，不要上傳 Git。
 `build/` 不隨 repo 提供；不能使用同學的 Flash 備份還原自己的板。
@@ -72,7 +74,7 @@ Refresh 並記下這塊板子的 ST-LINK Serial Number。用自己的序號替�
 右手同線改外部供電後測試穩定，但尚未證實先前重置的唯一原因。
 
 ```powershell
-.start_game.cmd
+./start_game.cmd
 ```
 
 也可在檔案總管雙擊 `SwingDetection/start_game.cmd`。這會啟動 **BLE 雙手**。
@@ -82,19 +84,19 @@ Refresh 並記下這塊板子的 ST-LINK Serial Number。用自己的序號替�
 按 **C** 進行打擊延遲校正，分別依畫面提示校正左右手；按 **Esc** 回選曲，
 ↑／↓ 選 Demo 或忍者冒險普通／困難／極限，**Enter／Space** 開始。
 換電腦或握法後重新確認校正；聲音畫面同步使用 **V**。
-BLE 雙手校正保存在 `experiments/ble/local/taiko_ble_dual.json`，
-紀錄在 `experiments/ble/logs/dual_game/`，不會覆寫 Wi-Fi 校正。
+BLE 雙手校正保存在 `ble/local/taiko_ble_dual.json`，
+紀錄在 `ble/logs/dual_game/`，不會覆寫 Wi-Fi 校正。
 
 找不到某手時，檢查供電、手別韌體、藍牙及其他接收器是否佔用。
 可掃描取得自己的地址，再明確指定：
 
 ```powershell
-.experimentsle.venvScriptspython.exe experiments/ble/host/ble_probe.py
-.start_game.cmd --address "右手BLE地址" --left-address "左手BLE地址"
+./ble/.venv/Scripts/python.exe ble/host/ble_probe.py
+./start_game.cmd --address "右手BLE地址" --left-address "左手BLE地址"
 ```
 
 掃描工具結束後再開遊戲。遇到斷線先保留紀錄，不急著按 RESET；
-診斷見 [重置來源與已知問題](experiments/ble/RESET_DIAGNOSTICS.md)。
+診斷見 [重置來源與已知問題](ble/RESET_DIAGNOSTICS.md)。
 
 ## 6. 切回 Wi-Fi 備用方案
 
@@ -102,7 +104,7 @@ BLE 雙手校正保存在 `experiments/ble/local/taiko_ble_dual.json`，
 
 - 原本就有可用的 Wi-Fi 韌體備份：確認是自己同一塊板的備份，分別執行
   `board.ps1 -Action Restore -Hand right -Serial "你的右手STLINK序號"` 及 left。
-  腳本在 `experiments/ble/`；Restore 只還原燒 BLE 前的內容，不保證那份內容原本就是 Wi-Fi。
+  腳本在 `ble/`；Restore 只還原燒 BLE 前的內容，不保證那份內容原本就是 Wi-Fi。
 - 新同學或沒有可用備份：依 [左右手 Wi-Fi 設定](docs/current/HOTSPOT_TRIAL.md)
   填自己的 2.4 GHz Wi-Fi、電腦 IPv4 與左右 TCP 8002／8003；在 CubeIDE
   建置並燒錄相應的 `Demo_Right`／`Demo_Left`，ELF 路徑見 [Wi-Fi 韌體指南](docs/current/DEMO_FIRMWARE.md)。
@@ -111,8 +113,8 @@ BLE 雙手校正保存在 `experiments/ble/local/taiko_ble_dual.json`，
 
 ```powershell
 python -m venv host/.venv
-.host.venvScriptspython.exe -m pip install -r host/requirements.txt
-.start_game_wifi.cmd
+./host/.venv/Scripts/python.exe -m pip install -r host/requirements.txt
+./start_game_wifi.cmd
 ```
 
 允許 Python 通過私人網路防火牆，確認電腦和兩板在同一網路，左右手皆連線後校正。
@@ -123,6 +125,16 @@ python -m venv host/.venv
 正式採用 BLE 不代表已保證所有電腦或長時間遊玩皆零斷線。
 
 ---
+
+## 譜面編輯與最終 Demo 準備
+
+BLE 曲庫位於 `ble/charts/`，音樂位於 `ble/songs/`；範本放在 `ble/chart_templates/`。
+新增／調整譜面見 [曲庫管理指南](ble/CONTENT_GUIDE.md)，封版前見 [Demo 準備](ble/DEMO_PREPARATION.md)。
+修改後可從本目錄執行：
+
+```powershell
+./ble/.venv/Scripts/python.exe ble/host/check_charts.py --strict
+```
 
 ## Wi-Fi 舊版與偵測研究參考
 

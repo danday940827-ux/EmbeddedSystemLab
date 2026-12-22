@@ -9,7 +9,7 @@ BLE 雙手為正式版採用方式，Wi-Fi 為備用。從新下載 repo 開始�
 ## 安裝與操作
 
 需要 Windows 藍牙、Python 3.11，以及已燒錄對應左右手 BLE 韌體的板子。
-在 `experiments/ble` 執行：
+在 `ble` 執行：
 
 ```powershell
 python -m venv .venv
@@ -20,7 +20,7 @@ python -m venv .venv
 必要時可傳入 `--address` 與 `--left-address` 指定地址。
 兩手連線、對時就緒後按 C 校正，Esc 選曲。換電腦、供電或握法後重新確認。
 BLE 單手、雙手及 Wi-Fi 的校正與紀錄分開，個人校正不隨 repo 發布。
-BLE 實作暫留 `experiments/ble` 以保持這次整合的差異可追蹤；它是新版預設入口的實作。
+BLE 正式實作位於 `ble/`；根目錄啟動檔及建置工具皆使用此路徑。
 
 包含 Demo、忍者冒險普通／困難／極限，以及主線的百萬分制、揮擊時間排序修正。
 BLE 遊戲核心採用固定 `8745b08` 快照並驗證雜湊，與合併進來的主線版本一致。
@@ -33,8 +33,8 @@ BLE 遊戲核心採用固定 `8745b08` 快照並驗證雜湊，與合併進來�
 目前沿用已測試的外部供電配置；尚不能歸因於電腦供電不足或單一線材元件。
 左手另曾發生 MCU 未重啟的 BLE 心跳逾時並恢復，原因仍未確認。
 短測不能保證所有電腦、供電及長時間遊玩皆零斷線。
-詳見 [重置調查](../../experiments/ble/RESET_DIAGNOSTICS.md) 與
-[雙手操作](../../experiments/ble/DUAL_GAME.md)。
+詳見 [重置調查](../../ble/RESET_DIAGNOSTICS.md) 與
+[雙手操作](../../ble/DUAL_GAME.md)。
 
 ## 回退與資料保護
 
