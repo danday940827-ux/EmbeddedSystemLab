@@ -1,5 +1,7 @@
 # BLE 雙手太鼓 — 正式連線實作
 
+私人練習入口為專案根目錄 `start_practice.cmd`；隔離與匯出見 [PRIVATE_PRACTICE.md](PRIVATE_PRACTICE.md)。
+
 v1.3 預設使用 BLE 雙手。完整[安裝、左右手燒錄、啟動與 Wi-Fi 回退](../README.md)。
 本目錄包含 BLE 韌體、接收器、建置、獨立校正與診斷工具；Wi-Fi 備用入口為專案根目錄 `start_game_wifi.cmd`。
 
