@@ -4,6 +4,10 @@
 
 感測器開機階段紀錄、三次有限重試及還原方式見 [IMU_STARTUP.md](IMU_STARTUP.md)。
 
+目前可作為展示候選版，**展示建議使用外部 USB 供電**（充電器／行動電源）；
+本輪右手外部供電、左手電腦供電已連玩三首困難版正常，電腦 ST-LINK USB 接法的偶發 PIN 重啟仍列為已知限制。
+展示當天以完整實際配置試跑，見 [展示準備](DEMO_PREPARATION.md)。
+
 私人練習入口為專案根目錄 `start_practice.cmd`；隔離與匯出見 [PRIVATE_PRACTICE.md](PRIVATE_PRACTICE.md)。
 
 v1.3 預設使用 BLE 雙手。完整[安裝、左右手燒錄、啟動與 Wi-Fi 回退](../README.md)。

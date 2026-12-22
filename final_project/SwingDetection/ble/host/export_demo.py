@@ -15,6 +15,8 @@ FIXED=(
     'host/requirements.txt','ble/host/requirements.txt',
     'ble/start_game_ble.cmd','ble/start_game_ble_dual.cmd',
     'ble/DEMO_PACKAGE.md','ble/DEMO_PREPARATION.md',
+    'ble/DEMO_INTERFACE.md','ble/IMU_STARTUP.md','ble/RESET_DIAGNOSTICS.md',
+    'ble/CONTENT_GUIDE.md','ble/PRIVATE_PRACTICE.md',
 )
 BLE_MODULES=('ble_game.py','ble_board.py','ble_probe.py','reset_cause.py',
              'chart_library.py','check_charts.py','demo_ui.py')
