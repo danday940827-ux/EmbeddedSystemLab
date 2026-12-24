@@ -1,3 +1,5 @@
+[架構、演算法與延遲分析](report.md)：報告前技術說明、第 29 筆案例、時間對齊及延遲估值。
+
 # Final Project v1.3：BLE 雙手空中太鼓
 
 BLE 雙手為正式版採用方式；Wi-Fi 保留獨立備用入口。請依 [v1.3 安裝、左右燒錄、啟動及 Wi-Fi 回退](SwingDetection/README.md) 操作。BLE 正式實作位於 `SwingDetection/ble/`。以下有日期段落是歷史紀錄。

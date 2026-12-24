@@ -1,0 +1,4 @@
+metric,n_events,mean_ms,median_ms,min_ms,max_ms,p95_ms,scope
+peak_to_decision,44,19.7273,19,9,77,,20261212 Peak V1 ratio1.5; sample-clock delta
+peak_to_decision_positive_trials,41,19.9512,19,9,77,,same session; expected gesture trials
+mapped_peak_to_ble_receive,343,28.4686,28.2720,10.2586,82.7206,39.2808,20261222 final three games; minimum-delay affine estimate; RECEIVE judging
