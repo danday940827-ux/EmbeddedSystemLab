@@ -2,6 +2,10 @@
 
 課程：電工實驗（嵌入式系統）EE3021
 
+b12901012張維傑\
+b12901032廖育陞\
+b12901047石得雍
+
 ## 摘要
 
 本專題將兩塊 STM32 IoT 開發板作為左右手鼓棒，利用板上六軸感測器取得動作訊號，在微控制器端辨識下揮 DON 與側揮 KA，再經 BLE 將擊打事件傳給電腦上的節奏遊戲。實作重點包括逐筆角速度峰值偵測、回位與重複觸發的抑制，以及取樣時間、板端時鐘與電腦時鐘之間的換算。開發期間使用 Wi-Fi 與 GUI 收集波形，經離線分析、C／Python 重播比對和上板遊玩逐步調整。最終完成雙手無線操作、個別校正與遊戲判定；本報告說明實作架構、演算法、既有測試成果及適用限制。
@@ -29,6 +33,21 @@
 
 系統以板端揮擊辨識及揮擊時間對齊為核心，透過少量事件傳輸完成雙手遊戲輸入。
 
+```mermaid
+flowchart TB
+  subgraph B["開發板 × 2（左右手各一，程式相同，左手 Z 軸反號）"]
+    direction LR
+    IMU["LSM6DSL<br/>104 Hz 六軸"] --> FIFO["感測器 FIFO"] --> DET["角速度峰值偵測<br/>DON／KA＋峰值時間"] --> Q["事件佇列"] --> BLE["BlueNRG-MS"]
+  end
+  subgraph PC["電腦（Python）"]
+    direction LR
+    RX["Bleak 接收<br/>左右手各一條連線"] --> CLK["時間換算與校正"] --> J["音符配對與計分"] --> UI["畫面與音效"]
+  end
+  B <-- "BLE GATT<br/>板子傳出：擊打事件、心跳、對時回覆<br/>電腦傳出：每 500 ms 對時命令" --> PC
+```
+
+圖 1. 遊玩時的系統架構與資料流。
+
 | 階段 | 通訊用途 | 選擇理由 |
 | --- | --- | --- |
 | 開發與研究 | Wi-Fi 傳六軸樣本，供 GUI 畫圖、錄製、離線分析 | 原始資料量較大，Wi-Fi 有實際用途 |
@@ -39,6 +58,8 @@ Wi-Fi 實作同時支援原始波形與擊打事件傳輸。個人熱點配置�
 ### 1.3 執行流程與通訊設計
 
 板端啟動後初始化感測器與 BLE，主迴圈持續讀取 FIFO、逐筆更新辨識狀態並服務 BLE 通訊。正式 BLE 版以主迴圈輪詢 IRQ 腳位，將感測資料處理與通訊服務整合於迴圈中。
+
+提案時原規劃以 CMSIS-RTOS2 分成感測、辨識與通訊三個 Task，最終版改用單一主迴圈，沒有使用 RTOS。感測器以硬體 FIFO 保存樣本，主迴圈不必準時讀取每一筆；事件時間取自樣本序號，也不受迴圈何時執行到辨識影響。單一迴圈另可避免感測與通訊同時存取共用狀態。代價是通訊函式若停留過久，FIFO 讀取會一起延後。
 
 每次接受揮擊後，板端將 DON／KA 種類與峰值時間放入事件佇列，再以 20 bytes 的 BLE 事件通知傳出。事件編號供追蹤事件序列，epoch 用於辨識取樣時間軸是否已重建；心跳及同步命令提供連線與時間模型所需資訊。電腦為左右手各維護連線、時間模型與校正值，再把事件整合到同一遊戲時間軸。BLE 失聯後嘗試重連，重新建立同步；斷線期間及排隊過久的事件不會無限保留。
 
@@ -140,6 +161,58 @@ ping→notify 往返時間（RTT）用於通訊診斷；取樣／HAL 配對供�
 
 早期個人熱點事件 157：依收到時間晚 1119.1 ms，依板端映射時間早 32.6 ms，後者落入良的範圍。這是歷史個案，見 [v1.1 說明](SwingDetection/docs/current/V1_1_RELEASE.md)，不是目前 BLE 的典型延遲。
 
+### 3.6 聲音與畫面同步
+
+打擊延遲校正讓揮擊對齊聲音，但喇叭出聲與螢幕顯示的延遲不同。若畫面比聲音早，看著音符打的玩家會系統性偏早。因此遊戲另提供聲音畫面同步（按 V），把音符的顯示時間延後 `visual_offset_ms`，範圍 ±300 ms。這個值只移動畫面，不改變判定時間。
+
+同步畫面以 BPM 100 播放節拍聲，音符到達判定圈時圈圈亮起，玩家調整到亮光與節拍聲同時出現。自動偵測則關閉節拍聲，請玩家只看畫面打 8 下，去掉最早與最晚各一下後取平均。以打擊延遲校正值減去這個平均，再加上目前的畫面延後值，就是新的畫面延後值。因為需要前一步的結果，校正順序固定為先打擊延遲、後聲音畫面。
+
+2026-12-17 在 MacBook 以右手單板（Wi-Fi、RECEIVE）遊玩忍者冒險普通譜面：只做打擊延遲校正的一場為 7 良、35 可、4 不可；再設定畫面延後 130 ms 後，三場分別為 38／5／3、35／9／2、43／1／2（良／可／不可）。這是同一位玩家的前後對照，可能含練習效果。
+
+### 3.7 譜面、判定與計分
+
+譜面使用 TJA 文字格式的子集，記錄 BPM、起始偏移、音樂檔與每小節的音符。遊戲內建四份譜面：
+
+| 譜面 | 音符數 | DON／KA | 最短音符間隔 |
+| --- | ---: | ---: | ---: |
+| 示範曲 Demo | 40 | 24／16 | 500 ms |
+| 忍者冒險 普通 | 46 | 30／16 | 500 ms |
+| 忍者冒險 困難 | 105 | 73／32 | 250 ms |
+| 忍者冒險 極限 | 140 | 93／47 | 125 ms |
+
+每次揮擊會配給判定範圍內最早一顆尚未判定的同種類音符。範圍內沒有同種類音符時，該次揮擊不計分，也不扣分。
+
+| 判定 | 揮擊與音符的時間差 | 判定得分比例 | 連擊 |
+| --- | --- | ---: | --- |
+| 良 | ±100 ms 以內 | 100% | 延續 |
+| 可 | ±200 ms 以內 | 50% | 延續 |
+| 不可 | ±250 ms 以內，或逾時未打 | 0% | 中斷 |
+
+總分固定以 1,000,000 為滿分，判定占 900,000，最大連擊占 100,000，兩者比例參考 Phigros：
+
+`分數 = ⌊(900000 × Σ判定得分比例 + 100000 × 最大連擊) ÷ 音符總數⌋`
+
+![遊戲畫面](report_assets/game_screen.png)
+
+圖 2. 遊玩畫面（困難譜面）。左側為判定圈，紅色為 DON（咚），藍色為 KA（咖）。此圖由遊戲程式以模擬輸入產生，圖中分數不是實際遊玩成績。
+
+### 3.8 依揮擊時間重新配對
+
+雙手遊玩時，兩塊板子的事件可能不依揮擊順序到達。原本的作法依到達順序配對：一手的事件晚到時，另一手的下一擊會先被配給前一顆音符，使時間與種類都正確的揮擊被判為不可，並讓後續音符連續錯位。
+
+修改後，遊戲保留本場所有揮擊並依板端峰值時間排序。較早揮的一擊晚到時，會插回正確位置，再依時間順序重新配對。因此遊玩中的判定、分數與連擊可能在約 2 秒內更正，以結算畫面為準；超過補判寬限才到的事件不再改變結果。這項修正需使用 BOARD_CLOCK，因為 RECEIVE 只有到達時間。
+
+以 2026-12-17 的雙手遊玩紀錄（Wi-Fi、BOARD_CLOCK）離線重播，同一批揮擊在兩種作法下的結果如下：
+
+| 場次 | 依到達順序（良／可／不可） | 依揮擊時間（良／可／不可） |
+| --- | ---: | ---: |
+| 困難 | 75／21／9 | 82／19／4 |
+| 極限，第 1 場 | 91／33／16 | 95／33／12 |
+| 極限，第 2 場 | 113／22／5 | 113／23／4 |
+| 極限，第 3 場 | 75／55／10 | 75／59／6 |
+
+第 3 場是修改後的實際遊玩，「依到達順序」欄為同場揮擊以舊作法重播的結果。
+
 ## 4. 延遲分析
 
 分析採用 2026-12-12 的 Peak V1 動作錄製與 2026-12-22 的 BLE 遊玩紀錄，分別估算峰後確認時間與映射峰值至通知接收的時間差。統計摘要見 [latency_summary.csv](report_assets/latency_summary.csv)。
@@ -159,7 +232,7 @@ ping→notify 往返時間（RTT）用於通訊診斷；取樣／HAL 配對供�
 
 只取預期揮擊試次中的 41 個接受事件，平均 20.0 ms。104 Hz 每筆約 9.6 ms，多數在峰後一至兩筆確認。
 
-**限制：**此資料集的正反峰比為 1.5，與最終設定 1.0 不同。差值在名義取樣時間軸上，不含 FIFO 等待、CPU 實際處理、傳輸與音訊。未接受的漏擊也不會進入此延遲統計。
+**限制**：此資料集的正反峰比為 1.5，與最終設定 1.0 不同。差值在名義取樣時間軸上，不含 FIFO 等待、CPU 實際處理、傳輸與音訊。未接受的漏擊也不會進入此延遲統計。
 
 ### 4.2 峰值到電腦收到 BLE 通知
 
@@ -204,6 +277,17 @@ ping→notify 往返時間（RTT）用於通訊診斷；取樣／HAL 配對供�
 
 系統完成左右手各自的 DON／KA 板端辨識、BLE 雙連線、時間模型與獨立校正，並整合選曲、音符判定、計分、音效和結算畫面。玩家可使用兩塊開發板完成下揮、側揮、左右交替與連擊操作，將感測、辨識、無線傳輸及遊戲回饋整合為完整互動流程。Wi-Fi 波形錄製工具與備用遊玩入口亦予保留，供訊號分析及後續開發使用。
 
+代表性的實機遊玩結果如下。這些結果同時受玩家熟練度影響，用來說明系統可完整遊玩，不作為辨識率。
+
+| 日期 | 傳輸與配置 | 譜面 | 評分時間 | 良／可／不可 |
+| --- | --- | --- | --- | ---: |
+| 2026-12-16 | Wi-Fi 手機熱點，雙手 | Demo | BOARD_CLOCK | 40／0／0 |
+| 2026-12-16 | Wi-Fi 手機熱點，雙手 | 忍者冒險 普通 | BOARD_CLOCK | 46／0／0 |
+| 2026-12-17 | Wi-Fi 手機熱點，右手單板 | 忍者冒險 困難 | BOARD_CLOCK | 96／9／0 |
+| 2026-12-22 | BLE，雙手 | 忍者冒險 困難 | RECEIVE | 105／0／0 |
+
+BLE 該場是連續三首困難譜面的第三首。三首約 162 秒內共收到 346 個擊打事件，兩手均無重連，板端也沒有丟棄事件或傳送失敗，見[感測器啟動與供電測試紀錄](SwingDetection/ble/IMU_STARTUP.md)。
+
 操作方式與實際遊玩效果見已上傳的 Demo 影片；本節著重完成的系統功能，技術驗證方法與結果列於下節。
 
 ### 6.2 各種驗證能支持的結論
@@ -234,6 +318,7 @@ ping→notify 往返時間（RTT）用於通訊診斷；取樣／HAL 配對供�
 | Yanislav Donchev，*Air Drumming System Design with LSTM Motion Detection*（Drumless），2019，[第 5 章，25–28 頁](https://yannidd.github.io/posts/2019-10-10-drumless/img/dissertation.pdf#page=25) | 局部峰、峰形與最短事件間隔的比較；參考範圍限該頁範圍的索引內容，本專題未採用 LSTM |
 | Luke Dahl，*Triggering Sounds from Discrete Air Gestures: What Movement Feature Has the Best Timing?*，NIME 2014，[論文](https://nime.org/proceedings/2014/nime2014_514.pdf) | 動作特徵與觸發時機的比較，協助分開考慮分類與時間判定 |
 | Nevile、Driessen、Schloss，*Radio Drum Gesture Detection System Using Only Sticks, Antenna and Computer with Audio Interface*，ICMC 2006，[論文](https://www.mistic.ece.uvic.ca/publications/2006_icmc_radiodrum.pdf) | 遲滯及從極值回落一定幅度後確認轉折的方法 |
+| Pigeon Games，Phigros；計分方式見[萌娘百科 Phigros 條目](https://zh.moegirl.org.cn/en/Phigros)「Score and Accuracy」，查閱日期 2026-12-30 | 判定 900,000 分與最大連擊 100,000 分的比例；判定範圍與「可」得 50% 為本專題自訂 |
 | STMicroelectronics，[板級支援套件](SwingDetection/firmware/Drivers/BSP/B-L475E-IOT01/)、[LSM6DSL 驅動](SwingDetection/firmware/Drivers/BSP/Components/lsm6dsl/)、[Wi-Fi 範例](SwingDetection/firmware/Projects/B-L475E-IOT01A/Applications/WiFi/WiFi_Client_Server/readme.txt)、[BlueNRG-MS 套件](SwingDetection/ble/vendor/BlueNRG-MS/) | 感測器、板級周邊、Wi-Fi／BLE 通訊實作的基礎 |
 | [Python socket](https://docs.python.org/3.11/library/socket.html)、[Bleak](https://bleak.readthedocs.io/)、[pygame-ce](https://pyga.me/docs/)、[Matplotlib](https://matplotlib.org/stable/) | TCP／BLE 接收、遊戲影音與波形繪製；實際依賴見 [host](SwingDetection/host/requirements.txt) 與 [BLE host](SwingDetection/ble/host/requirements.txt) |
 | Pixel-boy，Superpowers asset packs，[theme-2.ogg 來源](https://github.com/sparklinlabs/superpowers-asset-packs)，CC0 1.0 | 忍者冒險背景音樂；版本與授權見[素材紀錄](SwingDetection/host/songs/CREDITS.md) |

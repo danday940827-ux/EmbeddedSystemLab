@@ -48,6 +48,12 @@ BLE 雙手為正式版採用方式；Wi-Fi 保留獨立備用入口。請依 [v1
 | STMicroelectronics [WiFi_Client_Server 範例說明](SwingDetection/firmware/Projects/B-L475E-IOT01A/Applications/WiFi/WiFi_Client_Server/readme.txt) 與 [ES-WIFI 介面](SwingDetection/firmware/Projects/B-L475E-IOT01A/Applications/WiFi/Common/Inc/es_wifi.h) | 參考板端加入 Wi-Fi、建立 TCP 連線及收發資料的流程。左右手連線設定見[展示筆電指南](SwingDetection/docs/current/LAPTOP_HANDOFF.md)。 |
 | [Python 3.11 socket](https://docs.python.org/3.11/library/socket.html)、[pygame-ce](https://pyga.me/docs/) 與 [Matplotlib](https://matplotlib.org/stable/) | Python socket 接收板端事件，pygame-ce 處理遊戲畫面、輸入及音訊，Matplotlib 繪製感測資料。套件版本見 [requirements.txt](SwingDetection/host/requirements.txt)。 |
 
+### 遊戲計分
+
+| 來源與參考位置 | 專案用途 |
+| --- | --- |
+| Pigeon Games，Phigros；[萌娘百科 Phigros 條目](https://zh.moegirl.org.cn/en/Phigros)「Score and Accuracy」，查閱日期 2026-12-30 | 參考判定 900,000 分與最大連擊 100,000 分的比例，用於 [taiko_core.py](SwingDetection/host/taiko_core.py) 的計分。判定範圍與「可」得 50% 為本專案自訂，未使用其程式或素材。 |
+
 ### 音樂與音效
 
 「忍者冒險」使用 Pixel-boy 為 Superpowers 製作的 [theme-2.ogg](https://github.com/sparklinlabs/superpowers-asset-packs)，依 CC0 1.0 授權原樣收錄為 `ninja-adventure-2.ogg`。原始路徑、版本與授權連結見[音樂來源紀錄](SwingDetection/host/songs/CREDITS.md)。DON／KA 打擊音效由專案的 [taiko_sound.py](SwingDetection/host/taiko_sound.py) 合成。
