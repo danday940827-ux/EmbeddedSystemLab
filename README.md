@@ -1,4 +1,5 @@
 > Final Project v1.3：正式採用 BLE 雙手，保留獨立 Wi-Fi 備用入口。[安裝、操作與限制](final_project/SwingDetection/docs/current/V1_3_RELEASE.md)。
+  書面報告在final_project資料夾內
 
 # EmbeddedSystemLab
 homeworks
