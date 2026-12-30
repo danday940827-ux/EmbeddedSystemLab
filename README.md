@@ -20,6 +20,8 @@ homeworks
 
 ## Final Project
 
+**[期末專題書面報告：空中太鼓 DON／KA](final_project/report.md)**：動機、最終實作架構、板端辨識演算法、BLE 通訊與時間對齊、延遲分析、技術驗證及參考資料。
+
 **另一台 Windows 電腦展示：[直接下載離線安裝包](https://github.com/danday940827-ux/EmbeddedSystemLab/raw/refs/heads/main/TaikoDemo-v1.3-Windows-x64.zip)**，
 解壓後執行 `INSTALL.cmd`，不需另裝 Python；詳見根目錄 [TaikoDemo-INSTALL.md](TaikoDemo-INSTALL.md)。
 板子沿用目前 BLE 韌體，Wi-Fi 備用入口保留。
